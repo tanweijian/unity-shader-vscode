@@ -43,6 +43,34 @@ node scripts/editor.cjs $litShader $complexShader
 
 原始结果写入插件目录下的 `results`。使用最近秩 P95，独立记录进程、协议、标签页及内存指标。测试配置目录在 `.vscode-test`，不使用日常 VS Code 的配置或扩展目录。
 
+## 发布 GitHub Release
+
+先提交并推送要发布的代码，确保该提交包含[发布工作流](../.github/workflows/release.yml)。确认 `package.json` 和 `lsp/Cargo.toml` 的版本一致，两个工程的锁文件也已同步。以 `0.1.0` 为例，在这个提交上创建并推送版本标签。
+
+```powershell
+git tag -a 0.1.0 -m "Unity Shader Language 0.1.0"
+git push origin 0.1.0
+```
+
+首次推送形如 `0.1.0` 或 `v0.1.0` 的标签会触发 **Release VSIX**，同一版本只选一种写法。工作流在 Windows x64 上检查版本、运行 `npm test` 并打包。成功后自动创建 GitHub Release，生成发布说明并附上 VSIX。可在仓库的 Actions 页面查看进度。
+
+发布使用 GitHub Actions 自带的 `GITHUB_TOKEN`。VS Code Marketplace 仍需单独上传。
+
+### 从 Git 提交生成发布说明
+
+首次发布从第一条提交开始。后续发布沿当前提交的第一父提交链查找最近的版本标签，只收录该标签之后的提交。合并进来的分支中符合规则的提交也会收录，合并提交本身会跳过。
+
+工作流按提交标题分类，保留标题中的描述。支持 `fix(lsp): resolve nested includes` 这样的范围标记，`feat!:` 和 `fix(lsp)!:` 会标记为 **Breaking change**。
+
+| 提交前缀 | 发布说明分组 |
+| --- | --- |
+| `feat` | ✨ Features |
+| `fix` | 🐛 Bug Fixes |
+| `perf` | ⚡ Performance |
+| `refactor` | ♻️ Refactoring |
+
+其他前缀（如 `docs`、`test`、`ci` 和 `chore`）及空分组会省略。每次发布都保留完整变更链接和平台要求。在完整克隆的仓库中执行 `node scripts/release-notes.cjs` 可预览当前提交的发布说明，不需要先创建标签。
+
 ## 实现索引
 
 | 文件 | 职责 |
