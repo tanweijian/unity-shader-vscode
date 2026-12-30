@@ -16,6 +16,7 @@
   },
   "homepage": "https://github.com/tanweijian/unity-shader-vscode",
   "engines": {
+    "pnpm": "12.x",
     "vscode": "^1.96.0"
   },
   "categories": [
@@ -164,12 +165,12 @@
   },
   "scripts": {
     "check": "tsc --noEmit",
-    "client": "npm run check && esbuild src/extension.ts --bundle --platform=node --external:vscode --minify-whitespace --legal-comments=none --outfile=out/extension.js",
+    "client": "pnpm check && esbuild src/extension.ts --bundle --platform=node --external:vscode --minify-whitespace --legal-comments=none --outfile=out/extension.js",
     "server": "cargo build --manifest-path lsp/Cargo.toml --release --locked && node scripts/copy.cjs",
-    "build": "npm run server && npm run client",
-    "test": "npm run build && cargo test --manifest-path lsp/Cargo.toml --release --locked && node --test tests/*.test.cjs",
-    "test:editor": "npm run build && node scripts/editor.cjs && node scripts/editor.cjs --loose && node scripts/editor.cjs --assets && node scripts/editor.cjs --scope && node scripts/editor.cjs --scope --vstuc",
-    "package": "npm run build && node scripts/package.cjs"
+    "build": "pnpm server && pnpm client",
+    "test": "pnpm build && cargo test --manifest-path lsp/Cargo.toml --release --locked && node --test tests/*.test.cjs",
+    "test:editor": "pnpm build && node scripts/editor.cjs && node scripts/editor.cjs --loose && node scripts/editor.cjs --assets && node scripts/editor.cjs --scope && node scripts/editor.cjs --scope --vstuc",
+    "package": "pnpm build && node scripts/package.cjs"
   },
   "devDependencies": {
     "@types/node": "^22",

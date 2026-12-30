@@ -21,16 +21,16 @@ TypeScript 客户端通过 stdio 调用本地 Rust 语言服务。用户操作�
 
 仓库根目录是 VS Code 扩展工程，TypeScript 源码位于 `src/`。Rust 语言服务是独立的 Cargo 工程，位于 `lsp/`，生成的可执行文件名为 `shaderlab-lsp`。以下命令均在仓库根目录运行。
 
-使用带 MSVC C/C++ 构建工具的稳定版 Rust、Node.js 和 npm。首次运行时执行 `npm ci`。自动化测试按需生成临时样本，结束后清理，无需准备 Unity 工程。
+使用带 MSVC C/C++ 构建工具的稳定版 Rust、Node.js 和 pnpm 12.x。发布流程使用 Node.js 24。首次运行时执行 `pnpm install --frozen-lockfile`。自动化测试按需生成临时样本，结束后清理，无需准备 Unity 工程。
 
 | 命令 | 用途 |
 | --- | --- |
-| `npm run client` | 检查 TypeScript 并将客户端打包到 `out/` |
-| `npm run server` | 编译 Rust 服务并将可执行文件复制到 `bin/` |
-| `npm run build` | 构建服务端和客户端 |
-| `npm test` | 构建后运行 Rust 单元测试和 stdio 协议测试，校验扩展与服务版本一致 |
-| `npm run test:editor` | 隔离验证默认与自定义语言关联、单文件、仅 Assets、多根工作区、工程标记增删及服务生命周期 |
-| `npm run package` | 更新第三方许可清单，将 Windows x64 VSIX 输出到 `dist/` |
+| `pnpm client` | 检查 TypeScript 并将客户端打包到 `out/` |
+| `pnpm server` | 编译 Rust 服务并将可执行文件复制到 `bin/` |
+| `pnpm build` | 构建服务端和客户端 |
+| `pnpm test` | 构建后运行 Rust 单元测试和 stdio 协议测试，校验扩展与服务版本一致 |
+| `pnpm test:editor` | 隔离验证默认与自定义语言关联、单文件、仅 Assets、多根工作区、工程标记增删及服务生命周期 |
+| `pnpm package` | 更新第三方许可清单，将 Windows x64 VSIX 输出到 `dist/` |
 | `cargo clippy --manifest-path lsp/Cargo.toml --release --all-targets -- -D warnings` | Rust 静态检查 |
 
 VS Code 默认取当前 Windows 用户的安装路径。可设置环境变量 `VSCODE_EXECUTABLE` 指向其他 Code.exe。以下命令接受绝对路径，Unity 样本只读。基准测试需要 Python 3 和 Windows，使用系统 API 采样进程私有内存。
@@ -45,14 +45,14 @@ node scripts/editor.cjs $litShader $complexShader
 
 ## 发布 GitHub Release
 
-先提交并推送要发布的代码，确保该提交包含[发布工作流](../.github/workflows/release.yml)。确认 `package.json` 和 `lsp/Cargo.toml` 的版本一致，两个工程的锁文件也已同步。以 `0.1.0` 为例，在这个提交上创建并推送版本标签。
+先提交并推送要发布的代码，确保该提交包含[发布工作流](../.github/workflows/release.yml)。确认 `package.json` 和 `lsp/Cargo.toml` 的版本一致，`pnpm-lock.yaml` 和 `lsp/Cargo.lock` 也已同步。以 `0.1.0` 为例，在这个提交上创建并推送版本标签。
 
 ```powershell
 git tag -a 0.1.0 -m "Unity Shader Language 0.1.0"
 git push origin 0.1.0
 ```
 
-首次推送形如 `0.1.0` 或 `v0.1.0` 的标签会触发 **Release VSIX**，同一版本只选一种写法。工作流在 Windows x64 上检查版本、运行 `npm test` 并打包。成功后自动创建 GitHub Release，生成发布说明并附上 VSIX。可在仓库的 Actions 页面查看进度。
+首次推送形如 `0.1.0` 或 `v0.1.0` 的标签会触发 **Release VSIX**，同一版本只选一种写法。工作流在 Windows x64 上检查版本、运行 `pnpm test` 并打包。成功后自动创建 GitHub Release，生成发布说明并附上 VSIX。可在仓库的 Actions 页面查看进度。
 
 发布使用 GitHub Actions 自带的 `GITHUB_TOKEN`。VS Code Marketplace 仍需单独上传。
 

@@ -1,0 +1,6 @@
+storeDir: ${LOCALAPPDATA:-.local}/pnpm/store
+virtualStoreType: global
+
+allowBuilds:
+  '@vscode/vsce-sign': true
+  esbuild: true
