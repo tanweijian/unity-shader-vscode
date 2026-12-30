@@ -1,0 +1,309 @@
+const v = require('vscode'),
+  assert = require('node:assert/strict'),
+  path = require('node:path'),
+  fs = require('node:fs')
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+function checkLanguageContributions(extension) {
+  const icons = new Set()
+  const { languages, grammars } = extension.packageJSON.contributes
+  const ids = ['shaderlab', 'hlsl', 'unity-compute', 'unity-raytrace']
+  assert.equal(languages.length, ids.length)
+  for (const { language } of grammars)
+    assert.ok(ids.includes(language), 'unexpected grammar ' + language)
+  for (const id of ids) {
+    const mode = languages.find((l) => l.id === id)
+    assert.ok(mode?.filenamePatterns?.length, 'missing static association for ' + id)
+    assert.deepEqual(
+      mode.extensions,
+      mode.filenamePatterns.map((pattern) => pattern.slice(1)),
+      'File Extensions must match filename patterns for ' + id,
+    )
+    for (const theme of ['light', 'dark']) {
+      const file = path.join(extension.extensionPath, mode.icon[theme])
+      assert.match(fs.readFileSync(file, 'utf8'), /<svg\b/, file)
+      icons.add(file)
+    }
+  }
+  assert.equal(icons.size, 8)
+}
+async function until(condition, desc) {
+  for (let i = 0; i < 200; i++) {
+    if (await condition()) return
+    await sleep(50)
+  }
+  throw new Error('Timeout ' + desc)
+}
+async function testScope(scope, extension, results) {
+  const open = async (file) => {
+    const doc = await v.workspace.openTextDocument(file)
+    await v.window.showTextDocument(doc, { preview: false })
+    return doc
+  }
+  const definition = (doc) =>
+    v.commands.executeCommand(
+      'vscode.executeDefinitionProvider',
+      doc.uri,
+      doc.positionAt(doc.getText().lastIndexOf('direction') + 1),
+    )
+  const inspect = () => extension.exports?.inspect?.()
+  const sandbox = path.dirname(process.env.SHADERLAB_TEST_RESULT)
+  if (scope !== 'scope') {
+    const dir = path.join(sandbox, 'unity', 'Assets')
+    if (scope === 'loose') assert.equal(v.workspace.workspaceFolders?.length ?? 0, 0)
+    else assert.equal(path.basename(v.workspace.workspaceFolders[0].uri.fsPath), 'Assets')
+    const doc = await open(path.join(dir, 'Example.shader'))
+    assert.equal((await definition(doc))?.length ?? 0, 0)
+    const h = await open(path.join(dir, 'Unrelated.hlsl'))
+    const compute = await open(path.join(dir, 'Kernels.compute'))
+    const languages = [doc.languageId, h.languageId, compute.languageId]
+    assert.deepEqual(languages, ['shaderlab', 'hlsl', 'unity-compute'])
+    await sleep(400)
+    assert.equal(inspect(), undefined, 'language associations alone must not create a Unity service')
+    results.outside = { scope, active: extension.isActive, languages }
+    return
+  }
+  const [plain, incomplete, unity] = v.workspace.workspaceFolders.map((folder) => folder.uri.fsPath)
+  assert.equal(path.relative(path.dirname(sandbox), path.resolve(__dirname, '../.vscode-test')), '')
+  for (const [folder, name] of [
+    [plain, 'ordinary'],
+    [incomplete, 'incomplete'],
+    [unity, 'unity'],
+  ]) {
+    assert.equal(path.relative(fs.realpathSync(folder), fs.realpathSync(path.join(sandbox, name))), '')
+    assert.equal(path.relative(path.dirname(fs.realpathSync(folder)), fs.realpathSync(sandbox)), '')
+  }
+  await until(() => extension.isActive && inspect()?.roots.length === 1, 'one valid project')
+  assert.equal(inspect().roots[0], unity)
+  for (const dir of [plain, path.join(incomplete, 'Assets')]) {
+    const file = path.join(dir, 'Ignored.shader')
+    fs.writeFileSync(file, 'float direction; float f(){return direction;}')
+    const d = await open(file)
+    assert.equal((await definition(d))?.length ?? 0, 0)
+    await sleep(150)
+    assert.equal(inspect().pid, undefined)
+    assert.equal(inspect().activeEditor, false)
+  }
+  const doc = await open(path.join(unity, 'Assets/Example.shader'))
+  await until(() => inspect()?.states.some((s) => s.units === 2), 'valid project ready')
+  assert.equal(inspect().tabs, 1)
+  assert.equal((await definition(doc)).length, 1)
+  const pid = inspect().pid
+  const vstuc = process.env.SHADERLAB_VSTUC === '1'
+  const outsideCompute = path.join(plain, 'Outside.compute')
+  fs.writeFileSync(outsideCompute, 'float value;')
+  const outsideMode = (await open(outsideCompute)).languageId
+  assert.equal(outsideMode, 'unity-compute')
+  results.outsideCompute = outsideMode
+  const outside = await open(path.join(plain, 'Ignored.shader'))
+  assert.equal((await definition(outside))?.length ?? 0, 0)
+  await sleep(100)
+  assert.equal(inspect().activeEditor, false)
+  assert.equal(inspect().tabs, 1)
+  assert.equal(inspect().pid, pid)
+  const modes = {
+    'Example.shader': 'shaderlab',
+    'Unrelated.hlsl': 'hlsl',
+    'Test.hlsli': 'hlsl',
+    'Test.hlslinc': 'hlsl',
+    'Test.cg': 'hlsl',
+    'Test.cginc': 'hlsl',
+    'Kernels.compute': 'unity-compute',
+    'Test.raytrace': 'unity-raytrace',
+    'Keep.compute': 'hlsl',
+    'Keep.cg': 'plaintext',
+    ...(vstuc ? { 'Keep.hlsl': 'UnityShader' } : {}),
+  }
+  const docs = {}
+  for (const name of Object.keys(modes)) {
+    const file = path.join(unity, 'Assets', name)
+    if (!fs.existsSync(file)) fs.writeFileSync(file, 'float test;')
+    docs[name] = await v.workspace.openTextDocument(file)
+    assert.equal(docs[name].languageId, modes[name], name + ' before showing a tab')
+    await v.window.showTextDocument(docs[name], { preview: false })
+  }
+  await until(() => inspect()?.tabs === Object.keys(modes).length, 'all language modes opened')
+  const languages = () =>
+    Object.fromEntries(Object.entries(docs).map(([name, d]) => [name, d.languageId]))
+  results.languages = languages()
+  assert.deepEqual(results.languages, modes)
+  const marker = path.join(unity, 'ProjectSettings/ProjectVersion.txt')
+  const saved = fs.readFileSync(marker)
+  fs.unlinkSync(marker)
+  await until(() => !inspect(), 'project marker removed')
+  assert.deepEqual(languages(), modes, 'removing Unity markers must not change language modes')
+  await until(() => {
+    try {
+      process.kill(pid, 0)
+      return false
+    } catch {
+      return true
+    }
+  }, 'project removed, server exited')
+  fs.writeFileSync(marker, saved)
+  await until(() => inspect()?.states.some((s) => s.units === 2), 'marker restored')
+  assert.deepEqual(languages(), modes)
+  assert.equal(v.workspace.updateWorkspaceFolders(2, 1), true)
+  await until(() => !inspect(), 'Unity root removed')
+  assert.equal((await definition(doc))?.length ?? 0, 0)
+  assert.equal(v.workspace.updateWorkspaceFolders(2, 0, { uri: v.Uri.file(unity) }), true)
+  await until(() => inspect()?.states.some((s) => s.units === 2), 'Unity root added')
+  await v.commands.executeCommand('workbench.action.closeAllEditors')
+  await until(() => !inspect()?.pid, 'scope test final close')
+  results.mixed = 'only full Unity root served; version marker and workspace removal/re-add verified'
+}
+exports.run = async () => {
+  const root = v.workspace.workspaceFolders?.[0]?.uri.fsPath
+  const cmd = (...a) => v.commands.executeCommand(...a)
+  const { publisher, name } = require('../package.json')
+  const extension = v.extensions.getExtension(`${publisher}.${name}`)
+  assert.ok(extension)
+  const results = {}
+  try {
+    checkLanguageContributions(extension)
+    if (process.env.SHADERLAB_SCOPE) {
+      await testScope(process.env.SHADERLAB_SCOPE, extension, results)
+      fs.writeFileSync(process.env.SHADERLAB_TEST_RESULT, JSON.stringify(results, null, 2))
+      return
+    }
+    await until(() => extension.isActive, 'automatic activation on opening a full Unity workspace')
+    const { commands, menus } = extension.packageJSON.contributes
+    const registered = new Set(await v.commands.getCommands())
+    for (const { command } of commands) {
+      assert.match(command, /^unityshader\./)
+      assert.ok(registered.has(command), 'missing command ' + command)
+      assert.ok(
+        menus.commandPalette.some((item) => item.command === command),
+        'missing menu for ' + command,
+      )
+    }
+    const { inspect } = extension.exports
+    assert.equal(inspect().pid, undefined)
+    const start = Date.now()
+    const d = await v.workspace.openTextDocument(path.join(root, 'Assets', 'Example.shader'))
+    const e = await v.window.showTextDocument(d, { preview: false })
+    assert.equal(d.languageId, 'shaderlab')
+    results.language = d.languageId
+    await until(() => inspect().states.some((s) => s.units === 2), 'ready')
+    results.displayMs = inspect().shown[0] - start
+    const pid = inspect().pid
+    const point = d.positionAt(d.getText().indexOf('direction') + 3)
+    const defs = await cmd('vscode.executeDefinitionProvider', d.uri, point)
+    assert.equal(defs.length, 1)
+    const source = fs.readFileSync(path.join(root, 'Packages/demo/Light.hlsl'), 'utf8')
+    const declaration = source.split(/\r?\n/)[defs[0].range.start.line]
+    assert.equal(declaration.slice(defs[0].range.start.character), 'direction;')
+    results.definition = defs[0].range.start
+    const hover = await cmd('vscode.executeHoverProvider', d.uri, point)
+    const hoverText = hover.flatMap((h) => h.contents.map((x) => x.value)).join(' ')
+    assert.match(hoverText, /half3/)
+    assert.match(hoverText, /float3/)
+    const refs = await cmd('vscode.executeReferenceProvider', d.uri, point)
+    assert.equal(refs.length, 2)
+    const comp = await cmd('vscode.executeCompletionItemProvider', d.uri, point.translate(0, -3))
+    assert.ok(comp.items.some((x) => x.label === 'intensity'))
+    results.providers = ['definition', 'hover', 'references', 'completion']
+    const begin = d.positionAt(d.getText().indexOf('direction'))
+    await e.edit((b) => b.delete(new v.Range(begin, begin.translate(0, 9))))
+    const incomplete = await cmd('vscode.executeCompletionItemProvider', d.uri, begin)
+    assert.ok(incomplete.items.some((x) => x.label === 'direction'))
+    await cmd('undo')
+    await cmd('workbench.action.splitEditorRight')
+    await sleep(180)
+    await cmd('workbench.action.closeActiveEditor')
+    await sleep(200)
+    assert.equal(inspect().pid, pid)
+    e.selection = new v.Selection(point, point)
+    await cmd('editor.action.revealDefinition')
+    await until(() => inspect().tabs === 2, 'F12 header')
+    const header = v.window.activeTextEditor.document
+    results.headerTitle = v.window.tabGroups.activeTabGroup.activeTab.label
+    assert.equal(results.headerTitle, 'Light.hlsl')
+    assert.equal(header.languageId, 'hlsl')
+    results.headerLanguage = header.languageId
+    await cmd('workbench.action.closeActiveEditor')
+    await until(() => inspect().tabs === 1, 'preview closed')
+    assert.equal(inspect().pid, pid)
+    const compute = await v.workspace.openTextDocument(path.join(root, 'Assets', 'Kernels.compute'))
+    assert.equal(compute.languageId, 'unity-compute')
+    await v.window.showTextDocument(compute, { preview: true })
+    await until(() => inspect().tabs === 2, 'compute opened')
+    assert.equal(compute.languageId, 'unity-compute')
+    results.computeLanguage = compute.languageId
+    await cmd('workbench.action.closeActiveEditor')
+    await until(() => inspect().tabs === 1, 'compute closed')
+    await cmd('unityshader.restart')
+    await until(
+      () => inspect().pid && inspect().pid !== pid && inspect().states.some((s) => s.units === 2),
+      'restart',
+    )
+    const final = inspect().pid
+    await cmd('workbench.action.closeAllEditors')
+    await until(() => !inspect().pid, 'final close')
+    await until(() => {
+      try {
+        process.kill(final, 0)
+        return false
+      } catch {
+        return true
+      }
+    }, 'process exit')
+    results.lifecycle = 'split, preview, restart, exit'
+    if (process.env.SHADERLAB_PROBE) {
+      const doc = await v.workspace.openTextDocument(process.env.SHADERLAB_PROBE)
+      await v.window.showTextDocument(doc, { preview: false })
+      await until(() => inspect().states.some((s) => s.units > 0), 'shader probe ready')
+      await until(() => doc.languageId === 'shaderlab', 'probe language mode')
+      const match = /#pragma\s+vertex\s+(\w+)/.exec(doc.getText())
+      assert.ok(match)
+      const at = doc.positionAt(match.index + match[0].length - 1)
+      const targets = await cmd('vscode.executeDefinitionProvider', doc.uri, at)
+      assert.ok(targets.length > 0)
+      const dest = await v.workspace.openTextDocument(targets[0].uri)
+      assert.equal(dest.getText(targets[0].range), match[1])
+      results.probe = {
+        file: path.basename(doc.fileName),
+        language: doc.languageId,
+        vertex: match[1],
+        target: path.basename(dest.fileName),
+        line: targets[0].range.start.line + 1,
+      }
+      await cmd('workbench.action.closeAllEditors')
+      await until(() => !inspect().pid, 'probe close')
+    }
+    if (process.env.SHADERLAB_BENCH) {
+      results.samples = {}
+      for (const file of JSON.parse(process.env.SHADERLAB_BENCH)) {
+        const rows = []
+        for (let i = 0; i < 20; i++) {
+          const before = Date.now()
+          const doc = await v.workspace.openTextDocument(file)
+          await v.window.showTextDocument(doc, { preview: false })
+          await until(() => inspect().states.some((s) => s.units > 0), 'real shader ready')
+          const display = inspect().shown[0] - before
+          const at = doc.positionAt(doc.getText().indexOf('#pragma vertex ') + 16)
+          const defs = await cmd('vscode.executeDefinitionProvider', doc.uri, at)
+          assert.ok(defs.length > 0)
+          const closing = Date.now()
+          await cmd('workbench.action.closeActiveEditor')
+          await until(() => !inspect().pid && inspect().closedAt >= closing, 'server stopped')
+          const { releasedAt, tabClosedAt, closedAt } = inspect()
+          assert.ok(releasedAt >= tabClosedAt && tabClosedAt >= closing)
+          rows.push({ display, release: releasedAt - tabClosedAt, exit: closedAt - tabClosedAt })
+        }
+        results.samples[path.basename(file)] = {
+          rows,
+          releaseP95: rows.map((x) => x.release).sort((a, b) => a - b)[18],
+          displayP95: rows.map((x) => x.display).sort((a, b) => a - b)[18],
+          exitP95: rows.map((x) => x.exit).sort((a, b) => a - b)[18],
+        }
+      }
+    }
+    fs.writeFileSync(process.env.SHADERLAB_TEST_RESULT, JSON.stringify(results, null, 2))
+  } catch (e) {
+    fs.writeFileSync(
+      process.env.SHADERLAB_TEST_RESULT,
+      JSON.stringify({ results, error: e.stack }, null, 2),
+    )
+    throw e
+  }
+}

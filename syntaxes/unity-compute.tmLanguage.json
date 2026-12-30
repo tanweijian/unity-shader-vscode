@@ -1,0 +1,8 @@
+{
+  "scopeName": "source.unity-compute",
+  "patterns": [
+    {
+      "include": "source.hlsl"
+    }
+  ]
+}

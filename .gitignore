@@ -1,0 +1,22 @@
+# Build and packaging
+/lsp/target/
+node_modules/
+/out/
+/bin/
+/dist/
+*.vsix
+
+# Test runs and benchmarks
+/.vscode-test/
+/results/
+__pycache__/
+*.log
+
+# Local files
+/.local/
+/.vscode/settings.json
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db

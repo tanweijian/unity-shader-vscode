@@ -1,0 +1,12 @@
+**
+!package.json
+!README.md
+!LICENSE.txt
+!THIRD_PARTY_NOTICES.txt
+!language-configuration.json
+!syntaxes/*.json
+!icons/*-dark.svg
+!icons/*-light.svg
+!icons/logo.png
+!bin/shaderlab-lsp.exe
+!out/extension.js

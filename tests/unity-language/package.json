@@ -1,0 +1,14 @@
+{
+  "name": "unity-language",
+  "publisher": "fixture",
+  "version": "1.0.0",
+  "engines": { "vscode": "^1.96.0" },
+  "contributes": {
+    "languages": [
+      {
+        "id": "UnityShader",
+        "extensions": [".shader", ".cginc", ".compute", ".hlsl", ".raytrace"]
+      }
+    ]
+  }
+}

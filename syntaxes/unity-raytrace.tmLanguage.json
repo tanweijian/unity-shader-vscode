@@ -1,0 +1,8 @@
+{
+  "scopeName": "source.unity-raytrace",
+  "patterns": [
+    {
+      "include": "source.hlsl"
+    }
+  ]
+}

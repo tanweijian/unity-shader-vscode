@@ -1,0 +1,183 @@
+{
+  "name": "unity-shader",
+  "displayName": "Unity Shader",
+  "icon": "icons/logo.png",
+  "description": "Local ShaderLab, HLSL, CG and Compute language services for Unity projects.",
+  "version": "0.1.0",
+  "author": "Amateurish Studio",
+  "license": "MIT",
+  "publisher": "amateurish",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tanweijian/unity-shader-vscode.git"
+  },
+  "bugs": {
+    "url": "https://github.com/tanweijian/unity-shader-vscode/issues"
+  },
+  "homepage": "https://github.com/tanweijian/unity-shader-vscode",
+  "engines": {
+    "vscode": "^1.96.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "workspaceContains:Packages/manifest.json"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "shaderlab",
+        "extensions": [".shader"],
+        "filenamePatterns": ["*.shader"],
+        "icon": {
+          "light": "./icons/shaderlab-light.svg",
+          "dark": "./icons/shaderlab-dark.svg"
+        }
+      },
+      {
+        "id": "hlsl",
+        "extensions": [".hlsl", ".hlsli", ".hlslinc", ".cg", ".cginc"],
+        "filenamePatterns": ["*.hlsl", "*.hlsli", "*.hlslinc", "*.cg", "*.cginc"],
+        "icon": {
+          "light": "./icons/hlsl-light.svg",
+          "dark": "./icons/hlsl-dark.svg"
+        }
+      },
+      {
+        "id": "unity-compute",
+        "extensions": [".compute"],
+        "filenamePatterns": ["*.compute"],
+        "icon": {
+          "light": "./icons/compute-light.svg",
+          "dark": "./icons/compute-dark.svg"
+        },
+        "aliases": [
+          "Compute Shader"
+        ],
+        "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "unity-raytrace",
+        "extensions": [".raytrace"],
+        "filenamePatterns": ["*.raytrace"],
+        "icon": {
+          "light": "./icons/raytrace-light.svg",
+          "dark": "./icons/raytrace-dark.svg"
+        },
+        "aliases": [
+          "Ray Tracing Shader"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "unity-compute",
+        "scopeName": "source.unity-compute",
+        "path": "./syntaxes/unity-compute.tmLanguage.json"
+      },
+      {
+        "language": "unity-raytrace",
+        "scopeName": "source.unity-raytrace",
+        "path": "./syntaxes/unity-raytrace.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "unityshader.api",
+        "title": "选择 Graphics API",
+        "category": "Unity Shader"
+      },
+      {
+        "command": "unityshader.keywords",
+        "title": "选择入口关键字",
+        "category": "Unity Shader"
+      },
+      {
+        "command": "unityshader.defines",
+        "title": "设置会话宏",
+        "category": "Unity Shader"
+      },
+      {
+        "command": "unityshader.entry",
+        "title": "切换头文件入口",
+        "category": "Unity Shader"
+      },
+      {
+        "command": "unityshader.search",
+        "title": "在工程中搜索符号",
+        "category": "Unity Shader"
+      },
+      {
+        "command": "unityshader.restart",
+        "title": "重启语言服务",
+        "category": "Unity Shader"
+      },
+      {
+        "command": "unityshader.status",
+        "title": "分析状态与选项",
+        "category": "Unity Shader"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "unityshader.api",
+          "when": "shaderlab.activeEditor"
+        },
+        {
+          "command": "unityshader.keywords",
+          "when": "shaderlab.activeEditor"
+        },
+        {
+          "command": "unityshader.defines",
+          "when": "shaderlab.activeEditor"
+        },
+        {
+          "command": "unityshader.entry",
+          "when": "shaderlab.activeEditor"
+        },
+        {
+          "command": "unityshader.search",
+          "when": "shaderlab.activeEditor"
+        },
+        {
+          "command": "unityshader.restart",
+          "when": "shaderlab.activeEditor"
+        },
+        {
+          "command": "unityshader.status",
+          "when": "shaderlab.activeEditor"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "client": "npm run check && esbuild src/extension.ts --bundle --platform=node --external:vscode --minify-whitespace --legal-comments=none --outfile=out/extension.js",
+    "server": "cargo build --manifest-path lsp/Cargo.toml --release --locked && node scripts/copy.cjs",
+    "build": "npm run server && npm run client",
+    "test": "npm run build && cargo test --manifest-path lsp/Cargo.toml --release --locked && node --test tests/*.test.cjs",
+    "test:editor": "npm run build && node scripts/editor.cjs && node scripts/editor.cjs --loose && node scripts/editor.cjs --assets && node scripts/editor.cjs --scope && node scripts/editor.cjs --scope --vstuc",
+    "package": "npm run build && node scripts/package.cjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/vscode": "1.96.0",
+    "@vscode/vsce": "^4.1.1",
+    "typescript": "^5.9.3",
+    "vscode-jsonrpc": "^8.2.1",
+    "esbuild": "^0.27.0",
+    "prettier": "^3.6.0"
+  }
+}
