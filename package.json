@@ -1,6 +1,6 @@
 {
   "name": "unity-shader",
-  "displayName": "Unity Shader",
+  "displayName": "Unity Shader Language",
   "icon": "icons/logo.png",
   "description": "Local ShaderLab, HLSL, CG and Compute language services for Unity projects.",
   "version": "0.1.0",
@@ -96,37 +96,37 @@
       {
         "command": "unityshader.api",
         "title": "选择 Graphics API",
-        "category": "Unity Shader"
+        "category": "Unity Shader Language"
       },
       {
         "command": "unityshader.keywords",
         "title": "选择入口关键字",
-        "category": "Unity Shader"
+        "category": "Unity Shader Language"
       },
       {
         "command": "unityshader.defines",
         "title": "设置会话宏",
-        "category": "Unity Shader"
+        "category": "Unity Shader Language"
       },
       {
         "command": "unityshader.entry",
         "title": "切换头文件入口",
-        "category": "Unity Shader"
+        "category": "Unity Shader Language"
       },
       {
         "command": "unityshader.search",
         "title": "在工程中搜索符号",
-        "category": "Unity Shader"
+        "category": "Unity Shader Language"
       },
       {
         "command": "unityshader.restart",
         "title": "重启语言服务",
-        "category": "Unity Shader"
+        "category": "Unity Shader Language"
       },
       {
         "command": "unityshader.status",
         "title": "分析状态与选项",
-        "category": "Unity Shader"
+        "category": "Unity Shader Language"
       }
     ],
     "menus": {

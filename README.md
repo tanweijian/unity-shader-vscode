@@ -1,4 +1,4 @@
-# Unity Shader for Visual Studio Code
+# Unity Shader Language for Visual Studio Code
 
 支持 ShaderLab、HLSL、CG、Compute Shader 和 Ray Tracing Shader。
 
@@ -8,7 +8,7 @@
 
 ## Shader 变体
 
-在状态栏的 **Unity Shader** 菜单中选择关键字和图形 API，或自定义预处理宏。未启用的分支以灰色显示。
+在状态栏的 **Unity Shader Language** 菜单中选择关键字和图形 API，或自定义预处理宏。未启用的分支以灰色显示。
 
 ![启用 _NORMALMAP 后，Varyings 增加 tangentWS 和 bitangentWS 字段](docs/media/shader-variants.gif)
 

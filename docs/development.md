@@ -1,6 +1,6 @@
-# Unity Shader 开发指南
+# Unity Shader Language 开发指南
 
-TypeScript 客户端通过 stdio 调用本地 Rust 语言服务。用户操作和演示见 [Unity Shader](../README.md)。
+TypeScript 客户端通过 stdio 调用本地 Rust 语言服务。用户操作和演示见 [Unity Shader Language](../README.md)。
 
 ## 文件关联和工程识别
 
@@ -14,7 +14,7 @@ TypeScript 客户端通过 stdio 调用本地 Rust 语言服务。用户操作�
 - 依赖查找覆盖当前目录、引入链、Unity 工程根、嵌入包、本地 file 依赖和 Library/PackageCache。可读未保存文本。仅监听活动依赖，最后一个支持的标签关闭后退出服务。不会在 Unity 工程写入索引或配置。
 - 类型推导覆盖常见标量、向量、矩阵、结构体、数组、别名、常用资源和内建函数。函数按可见性、参数个数、方向和转换代价筛选。无法唯一选择时保留候选。内建签名表的实际范围见 `lsp/src/semantics/types.rs`。
 - F2 仅在能证明当前文件内的改写安全时提供编辑。跨文件、入口函数、宏展开、拼接、存在歧义或未验证引用时保留只读导航。ShaderLab Property 与同名 HLSL 符号各自独立。可先预览引用或搜索工程。
-- “部分可用”可能表示缺少依赖或平台宏。悬浮状态栏查看原因。图形 API 不推定操作系统，可通过 **Unity Shader: 设置会话宏** 显式提供项目环境，例如 `UNITY_ANDROID, SHADER_API_MOBILE, QUALITY=2`。缺少平台宏时按未定义求值，相关不确定分支不会一律置灰。
+- “部分可用”可能表示缺少依赖或平台宏。悬浮状态栏查看原因。图形 API 不推定操作系统，可通过 **Unity Shader Language: 设置会话宏** 显式提供项目环境，例如 `UNITY_ANDROID, SHADER_API_MOBILE, QUALITY=2`。缺少平台宏时按未定义求值，相关不确定分支不会一律置灰。
 - 诊断聚焦明确的指令、依赖、分隔符和分量访问问题。语法恢复节点本身不产生错误。服务面向源码导航，不运行 Unity 编译器，不注入 Editor 的隐式头文件或模拟全部平台内建规则。
 
 ## 开发与验证
