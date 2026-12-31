@@ -56,7 +56,7 @@ python scripts/bench.py $unityRoot $litShader $complexShader 20
 node scripts/editor.cjs $litShader $complexShader
 ```
 
-原始结果写入插件目录下的 `results`。使用最近秩 P95，独立记录进程、协议、标签页及内存指标。测试配置目录在 `.vscode-test`，不使用日常 VS Code 的配置或扩展目录。
+原始结果写入插件目录下的 `results`。使用最近秩 P95，独立记录进程、协议、标签页及内存指标。测试工作区和扩展目录位于 `.vscode-test`。测试用的 VS Code 用户数据默认也保存在该目录下。为避免 IPC 套接字路径过长，macOS 每次测试使用独立的 `/tmp/shaderlab-*` 目录保存用户数据，测试脚本退出时自动清理。
 
 ## 发布 GitHub Release
 

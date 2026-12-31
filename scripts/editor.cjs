@@ -61,10 +61,17 @@ else if (scope === 'scope') {
   )
 }
 if (samples.length) process.env.SHADERLAB_BENCH = JSON.stringify(samples)
+function userDataDir() {
+  if (process.platform !== 'darwin') return path.join(base, 'profile')
+  // VS Code creates its IPC socket here. macOS limits the full path to 103 bytes.
+  const dir = fs.mkdtempSync('/tmp/shaderlab-')
+  process.once('exit', () => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }))
+  return dir
+}
 async function launch() {
   const code = await editor()
   const profile = [
-    '--user-data-dir=' + path.join(base, 'profile'),
+    '--user-data-dir=' + userDataDir(),
     '--extensions-dir=' + path.join(base, 'extensions'),
   ]
   if (installed) install(code, profile)
