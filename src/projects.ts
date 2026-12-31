@@ -18,13 +18,23 @@ async function isProject(folder: v.WorkspaceFolder) {
 
 export class UnityProjects {
   private watchers: v.FileSystemWatcher[] = []
+  private recheck?: NodeJS.Timeout
   private revision = 0
   private subscription = v.workspace.onDidChangeWorkspaceFolders(() => this.listen())
   private current = ''
 
   constructor(private changed: (roots: v.WorkspaceFolder[]) => void) {}
 
+  private readonly markerChanged = () => {
+    // A rapid delete/recreate can lose the second notification while watchers restart.
+    // React immediately, then reconcile once after the burst without polling idle projects.
+    clearTimeout(this.recheck)
+    this.recheck = setTimeout(() => void this.refresh(), 1500)
+    void this.refresh()
+  }
+
   async listen() {
+    clearTimeout(this.recheck)
     for (const watcher of this.watchers) watcher.dispose()
     this.watchers = []
     for (const folder of v.workspace.workspaceFolders ?? []) {
@@ -35,9 +45,9 @@ export class UnityProjects {
       )
       // Rapid replacement of a marker may be reported as a change on Windows.
       const watcher = v.workspace.createFileSystemWatcher(pattern)
-      watcher.onDidChange(() => this.refresh())
-      watcher.onDidCreate(() => this.refresh())
-      watcher.onDidDelete(() => this.refresh())
+      watcher.onDidChange(this.markerChanged)
+      watcher.onDidCreate(this.markerChanged)
+      watcher.onDidDelete(this.markerChanged)
       this.watchers.push(watcher)
     }
     await this.refresh()
@@ -56,6 +66,7 @@ export class UnityProjects {
   }
 
   dispose() {
+    clearTimeout(this.recheck)
     this.revision++
     this.subscription.dispose()
     for (const watcher of this.watchers) watcher.dispose()

@@ -118,9 +118,27 @@ async function testScope(scope, extension, results) {
     assert.equal(inspect().activeEditor, false)
   }
   const doc = await open(path.join(unity, 'Assets/Example.shader'))
-  await until(() => inspect()?.states.some((s) => s.units === 2), 'valid project ready')
+  const marker = path.join(unity, 'ProjectSettings/ProjectVersion.txt')
+  const shaderState = () => inspect()?.states.find((s) => s.uri.endsWith('/Example.shader'))
+  async function checkShader(stage) {
+    try {
+      await until(() => shaderState()?.units === 2, stage)
+      assert.equal((await definition(doc))?.length, 1, stage)
+    } catch (error) {
+      const service = inspect()
+      results.project = {
+        stage,
+        markerExists: fs.existsSync(marker),
+        roots: service?.roots ?? [],
+        pid: service?.pid,
+        tabs: service?.tabs,
+        shader: shaderState(),
+      }
+      throw error
+    }
+  }
+  await checkShader('valid project ready')
   assert.equal(inspect().tabs, 1)
-  assert.equal((await definition(doc)).length, 1)
   const pid = inspect().pid
   const vstuc = process.env.SHADERLAB_VSTUC === '1'
   const outsideCompute = path.join(plain, 'Outside.compute')
@@ -160,7 +178,6 @@ async function testScope(scope, extension, results) {
     Object.fromEntries(Object.entries(docs).map(([name, d]) => [name, d.languageId]))
   results.languages = languages()
   assert.deepEqual(results.languages, modes)
-  const marker = path.join(unity, 'ProjectSettings/ProjectVersion.txt')
   const saved = fs.readFileSync(marker)
   fs.unlinkSync(marker)
   await until(() => !inspect(), 'project marker removed')
@@ -174,14 +191,14 @@ async function testScope(scope, extension, results) {
     }
   }, 'project removed, server exited')
   fs.writeFileSync(marker, saved)
-  await until(() => inspect()?.states.some((s) => s.units === 2), 'marker restored')
+  await checkShader('marker restored')
   assert.deepEqual(languages(), modes)
   const unityFolder = v.workspace.workspaceFolders[2]
   await changeWorkspaceFolder(unityFolder, 'removed')
   await until(() => !inspect(), 'Unity root removed')
   assert.equal((await definition(doc))?.length ?? 0, 0)
   await changeWorkspaceFolder(unityFolder, 'added')
-  await until(() => inspect()?.states.some((s) => s.units === 2), 'Unity root added')
+  await checkShader('Unity root added')
   await v.commands.executeCommand('workbench.action.closeAllEditors')
   await until(() => !inspect()?.pid, 'scope test final close')
   results.mixed = 'only full Unity root served; version marker and workspace removal/re-add verified'
