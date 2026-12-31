@@ -11,7 +11,8 @@ TypeScript 客户端通过 stdio 调用本地 Rust 语言服务。用户操作�
 ## 分析和编辑边界
 
 - 每个程序块、Pass、Stage 或 Kernel 分开预处理，合并相同原文位置。目标平台、API、阶段、关键字和自定义宏按工作区和分析入口保存在内存中。重启语言服务会重发，关闭窗口后重置。打开共用头文件时，变体面板和语言查询使用同一个入口。
-- 平台默认跟随 Unity Editor 当前的 Build Target，读取 `Library/EditorUserBuildSettings.asset` 的 `m_ActiveBuildTarget`。无法读取或识别该平台时，默认使用 Windows。图形 API 使用 `ProjectSettings/ProjectSettings.asset` 中该平台的显式顺序，开启自动选择或缺少有效配置时，扩展默认使用 Direct3D 11。平台和 API 仍可手动选择，也可选择“跟随 Unity 当前平台”恢复自动模式。
+- 服务先确定 Build Target，再选择 Graphics API。手动选择优先。自动模式读取 `Library/EditorUserBuildSettings.asset` 的 `m_ActiveBuildTarget`，读取失败或未知时使用服务运行系统。然后按 `ProjectSettings/ProjectSettings.asset` 中该目标的显式列表顺序选择第一个受支持的 API。开启自动选择或列表无效时，Windows、macOS、Linux 分别回退到 D3D11、Metal、Vulkan。状态栏和条件编译使用同一份分析结果。
+- 切换目标平台时保留兼容的手动 API。图形 API 菜单中的“自动（跟随工程配置）”只清除 API 覆盖，平台菜单中的“跟随 Unity 当前平台”会清除两项覆盖。
 - 服务读取 `ProjectSettings/ProjectVersion.txt`、`ProjectSettings/ProjectSettings.asset` 和 `Library/EditorUserBuildSettings.asset`，监听这些文件的磁盘变化。按工程版本、平台、API、色彩空间、精度和编码设置推导宏。开启虚拟纹理时还会核对包清单中的模块声明。不能确认的工程开关不注入。不会导入 C# 脚本宏。
 - 预处理先收集阶段、关键字组、`#pragma target` 和 `#pragma require`，再按阶段设置宏并重新处理整个程序块。目标等级和特性对应关系参见 [Unity 编译目标文档](https://docs.unity3d.com/2022.3/Documentation/Manual/SL-ShaderCompileTargets.html)。平台能力使用 API 级别的模拟值，不探测具体 GPU。由头文件提供的 `UNITY_REVERSED_Z` 等宏按实际引入结果显示。
 - 依赖查找覆盖当前目录、引入链、Unity 工程根、嵌入包、本地 file 依赖和 Library/PackageCache。可读未保存文本。仅监听活动依赖，最后一个支持的标签关闭后退出服务。不会在 Unity 工程写入索引或配置。
@@ -24,7 +25,15 @@ TypeScript 客户端通过 stdio 调用本地 Rust 语言服务。用户操作�
 
 仓库根目录是 VS Code 扩展工程，TypeScript 源码位于 `src/`。Rust 语言服务是独立的 Cargo 工程，位于 `lsp/`，生成的可执行文件名为 `shaderlab-lsp`。以下命令均在仓库根目录运行。
 
-使用带 MSVC C/C++ 构建工具的稳定版 Rust、Node.js 和 pnpm 12.x。发布流程使用 Node.js 24。首次运行时执行 `pnpm install --frozen-lockfile`。自动化测试按需生成临时样本，结束后清理，无需准备 Unity 工程。
+使用稳定版 Rust、Node.js 24.5 及以上版本和 pnpm 12.x。发布流程使用 Node.js 24 的最新补丁版本。Node.js、Rust 和 VS Code 都应使用对应的原生架构。首次运行时执行 `pnpm install --frozen-lockfile`。自动化测试按需生成临时样本，无需准备 Unity 工程。
+
+| VSIX 目标 | Rust 工具链目标 | 原生编译环境 |
+| --- | --- | --- |
+| `win32-x64` | `x86_64-pc-windows-msvc` | Windows x64，MSVC C/C++ 构建工具 |
+| `darwin-arm64` | `aarch64-apple-darwin` | Apple Silicon，Xcode Command Line Tools |
+| `linux-x64` | `x86_64-unknown-linux-gnu` | Linux x64，GCC 或 Clang、标准 C 开发库和 binutils |
+
+Linux 发布包以 Ubuntu 22.04（glibc 2.35）为兼容基线。用 `readelf -V bin/shaderlab-lsp` 检查 GLIBC 符号版本，在基线环境运行协议和 VSIX 安装测试。较新系统本地构建的二进制可能要求更新的运行库。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -33,10 +42,13 @@ TypeScript 客户端通过 stdio 调用本地 Rust 语言服务。用户操作�
 | `pnpm build` | 构建服务端和客户端 |
 | `pnpm test` | 构建后运行 Rust 单元测试和 stdio 协议测试，校验扩展与服务版本一致 |
 | `pnpm test:editor` | 隔离验证状态栏、辅助侧边栏、头文件入口、默认与自定义语言关联、单文件、仅 Assets、多根工作区、工程标记增删及服务生命周期 |
-| `pnpm package` | 更新第三方许可清单，将 Windows x64 VSIX 输出到 `dist/` |
+| `pnpm package` | 更新第三方许可清单，把本机平台的 VSIX 输出到 `dist/`，校验清单、资源、服务架构和执行权限 |
+| `pnpm test:vsix` | 在 `pnpm package` 之后执行。在隔离目录安装该 VSIX，验证补全、悬停、跳转、引用、变体切换和最后一个标签页关闭后的进程退出 |
 | `cargo clippy --manifest-path lsp/Cargo.toml --release --all-targets -- -D warnings` | Rust 静态检查 |
 
-VS Code 默认取当前 Windows 用户的安装路径。可设置环境变量 `VSCODE_EXECUTABLE` 指向其他 Code.exe。以下命令接受绝对路径，Unity 样本只读。基准测试需要 Python 3 和 Windows，使用系统 API 采样进程私有内存。
+可设置环境变量 `VSCODE_EXECUTABLE` 指向 VS Code 主程序（Windows 的 `Code.exe`、macOS 应用内的 `Contents/MacOS/Code` 或旧版的 `Contents/MacOS/Electron`、Linux 的 `/usr/share/code/code`）。本地优先查找常用安装路径，找不到时和 CI 中使用 `@vscode/test-electron` 下载稳定版。Linux 无桌面时安装 VS Code 运行依赖、Xvfb 和 xauth，分别用 `xvfb-run -a pnpm test:editor` 和 `xvfb-run -a pnpm test:vsix` 运行。
+
+以下命令接受绝对路径，Unity 样本只读。基准测试需要 Python 3 和 Windows，使用系统 API 采样进程私有内存。
 
 ```powershell
 node scripts/unity.cjs $unityRoot $litShader $complexShader
@@ -55,7 +67,9 @@ git tag -a 0.1.0 -m "Unity Shader Language 0.1.0"
 git push origin 0.1.0
 ```
 
-首次推送形如 `0.1.0` 或 `v0.1.0` 的标签会触发 **Release VSIX**，同一版本只选一种写法。工作流在 Windows x64 上检查版本、运行 `pnpm test` 并打包。成功后自动创建 GitHub Release，生成发布说明并附上 VSIX。可在仓库的 Actions 页面查看进度。
+Pull Request 和手动运行 **Release VSIX** 只构建、测试并上传工作流产物。首次推送形如 `0.1.0` 或 `v0.1.0` 的版本标签才会发布，同一版本只选一种写法。
+
+三个原生平台并行执行构建、单元与协议测试、打包、编辑器测试和安装验证。全部成功后，发布任务核对三个 VSIX 的平台和版本，生成一份发布说明，再次检查标签指向并创建同一个 GitHub Release。任一平台失败均不会发布。
 
 发布使用 GitHub Actions 自带的 `GITHUB_TOKEN`。VS Code Marketplace 仍需单独上传。
 

@@ -6,9 +6,26 @@
 - 跨文件跳转、引用查找和工程符号搜索
 - Shader 变体切换、条件编译分析和头文件入口选择
 
+## 安装
+
+在 [GitHub Releases](https://github.com/tanweijian/unity-shader-vscode/releases) 下载与 VS Code 扩展运行环境匹配的 VSIX，在扩展视图的“…”菜单中选择“从 VSIX 安装”。每个安装包内置对应的原生语言服务，无需安装 Rust 或手动修改权限。
+
+| 扩展运行环境 | 安装包文件名中的平台标识 |
+| --- | --- |
+| Windows x64 | `win32-x64` |
+| macOS Apple Silicon | `darwin-arm64` |
+| Linux x64（glibc 2.35 及以上） | `linux-x64` |
+
+暂不提供 Intel Mac、Linux ARM64 或 Alpine Linux（musl）的安装包。Unity 工程的构建目标不影响安装包选择。
+
 ## Shader 变体
 
-打开 Unity 工程中的 Shader 或头文件后，状态栏提供三个入口，例如 `Android`、`Vulkan` 和 `Variants`。默认目标平台跟随 Unity Editor 当前的 Build Target，记录来自 `Library/EditorUserBuildSettings.asset`。无法读取或识别该平台时，默认使用 Windows。图形 API 使用该平台在 `ProjectSettings/ProjectSettings.asset` 中的显式顺序。开启自动选择或缺少有效配置时，扩展默认使用 Direct3D 11。点击平台或 API 名称可手动切换。
+打开 Unity 工程中的 Shader 或头文件后，状态栏提供三个入口，例如 `Android`、`Vulkan` 和 `Variants`。点击平台或图形 API 可手动指定分析环境，手动选择优先于工程配置。
+
+1. **Build Target** 默认跟随 Unity Editor 当前平台。无法读取或识别时，使用扩展运行所在的系统。
+2. **Graphics API** 按目标平台的工程配置顺序选择第一个受支持的 API。Unity 启用自动选择或缺少有效配置时，Windows 默认用 Direct3D 11，macOS 用 Metal，Linux 用 Vulkan。例如在 Mac 上分析以 Windows 为构建目标的工程，默认使用 Direct3D 11。
+
+在图形 API 菜单中选择“自动（跟随工程配置）”可保留当前目标平台。平台菜单中的“跟随 Unity 当前平台”会把两项都恢复为自动。
 
 点击 **Variants** 打开 **Shader Variants** 侧边栏。VS Code 1.106 及以上版本默认将它放在右侧辅助栏。每条 `shader_feature` 或 `multi_compile` 声明对应一组，重复组只显示一次。点击圆角按钮即可启用并高亮关键字，同组互斥，不同组可组合。可选组再次点击高亮项即可关闭，必选组始终保留一项。搜索会保留匹配组的全部选项，**重置** 可恢复当前阶段各组的默认值。
 
@@ -32,4 +49,4 @@
 
 ---
 
-Windows x64 · VS Code 1.96+ · [开发指南](docs/development.md) · [反馈问题](https://github.com/tanweijian/unity-shader-vscode/issues) · [MIT](LICENSE.txt) · [第三方许可](THIRD_PARTY_NOTICES.txt)
+VS Code 1.96+ · [开发指南](docs/development.md) · [反馈问题](https://github.com/tanweijian/unity-shader-vscode/issues) · [MIT](LICENSE.txt) · [第三方许可](THIRD_PARTY_NOTICES.txt)

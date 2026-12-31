@@ -50,7 +50,14 @@ function releaseNotes(tag) {
   const link = previous ? 'compare/' + previous + '...' + ref : 'commits/' + ref
   sections.push('[Full Changelog](' + homepage + '/' + link + ')')
   const minimum = engines.vscode.replace(/^\^/, '').replace(/^(\d+\.\d+)\.0$/, '$1')
-  sections.push('Windows x64 · VS Code ' + minimum + '+')
+  sections.push(
+    'VS Code ' +
+      minimum +
+      '+ · Choose the VSIX for your extension host.\n\n' +
+      '- Windows x64 → `win32-x64`\n' +
+      '- macOS Apple Silicon → `darwin-arm64`\n' +
+      '- Linux x64 (glibc 2.35+) → `linux-x64`',
+  )
   return sections.join('\n\n') + '\n'
 }
 
