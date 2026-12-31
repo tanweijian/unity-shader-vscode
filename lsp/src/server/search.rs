@@ -11,6 +11,7 @@ impl State {
             opened: self.opened.clone(),
             tx: tx.clone(),
             options: self.defaults.clone(),
+            configs: self.configs.clone(),
             batch,
             cancel,
         };
@@ -25,6 +26,7 @@ struct SearchTask {
     opened: Map<PathBuf, Arc<File>>,
     tx: Sender<Event>,
     options: Options,
+    configs: Map<PathBuf, Options>,
     batch: bool,
     cancel: Cancel,
 }
@@ -63,6 +65,7 @@ fn search(task: SearchTask) {
         opened,
         tx,
         options,
+        configs,
         batch,
         cancel,
     } = task;
@@ -136,7 +139,7 @@ fn search(task: SearchTask) {
             root: project(&path, &[]),
             cache: cache.clone(),
             opened: opened.clone(),
-            options: options.clone(),
+            options: configs.get(&key).unwrap_or(&options).clone(),
             cancel: cancel.clone(),
             ..Default::default()
         };

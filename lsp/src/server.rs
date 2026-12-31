@@ -11,7 +11,7 @@ mod search;
 
 enum Event {
     Rpc(V),
-    Done(PathBuf, u64, Option<Snapshot>),
+    Done(PathBuf, u64, Option<Box<Snapshot>>),
     Search(V, Vec<V>, bool),
     Batch(V, Vec<V>),
     Quit,
@@ -98,6 +98,58 @@ fn strings(v: &V) -> Vec<String> {
         .collect()
 }
 
+impl Options {
+    fn apply(&mut self, v: &V) {
+        if let Some(api) = v["api"].as_str() {
+            self.api = api.to_ascii_uppercase()
+        }
+        if let Some(platform) = v["platform"].as_str() {
+            self.platform = platform.to_ascii_uppercase()
+        }
+        if let Some(stage) = v["stage"].as_str() {
+            self.stage = stage.to_ascii_lowercase()
+        }
+        if v["defines"].is_array() {
+            self.defines = strings(&v["defines"])
+        }
+        if v["keywords"].is_array() {
+            self.keywords = strings(&v["keywords"])
+        }
+    }
+}
+
+fn variant_info(s: &Snapshot) -> V {
+    let mut common = s
+        .units
+        .first()
+        .map(|u| u.builtins.clone())
+        .unwrap_or_default();
+    common.retain(|d| s.units.iter().all(|u| u.builtins.binary_search(d).is_ok()));
+    let mut selected = std::collections::BTreeSet::new();
+    let mut scoped = vec![];
+    for u in &s.units {
+        selected.extend(&u.selected);
+        let defs: Vec<_> = u
+            .builtins
+            .iter()
+            .filter(|d| common.binary_search(d).is_err())
+            .collect();
+        if !defs.is_empty() {
+            scoped.push(json!({"label":u.label,"defines":defs}));
+        }
+    }
+    json!({
+        "platform": s.environment.platform,
+        "api": s.environment.api,
+        "stages":s.stages,
+        "stage":s.stage,
+        "apis":s.environment.apis,
+        "keywords":selected,
+        "common":common,
+        "scoped":scoped,
+    })
+}
+
 fn doc(p: &V) -> PathBuf {
     uri_key(p["textDocument"]["uri"].as_str().unwrap_or_default())
 }
@@ -156,7 +208,7 @@ impl State {
             }))
             .unwrap_or_default();
             drop(input);
-            let _ = tx.send(Event::Done(k, epoch, result));
+            let _ = tx.send(Event::Done(k, epoch, result.map(Box::new)));
         });
     }
 
@@ -291,7 +343,10 @@ impl State {
                 if issues > 0 {
                     dependencies.extend(s.attempted.iter().map(|p| uri(p)));
                 }
+                dependencies.extend(s.settings_files().map(|p| uri(&p)));
                 let info = json!({
+                    "variant": variant_info(&s),
+                    "reason": s.units.iter().flat_map(|u| &u.issues).next().map(|(_,message,_)|message),
                     "dependencies": dependencies,
                     "uri": uri(&s.file.path),
                     "version": s.file.version,
@@ -319,11 +374,8 @@ impl State {
     }
 
     fn configure(&mut self, p: &V, tx: &Sender<Event>) {
-        self.defaults = Options {
-            api: p["api"].as_str().unwrap_or("VULKAN").into(),
-            defines: strings(&p["defines"]),
-            keywords: vec![],
-        };
+        self.defaults = Options::default();
+        self.defaults.apply(p);
         let entries: Map<_, _> = p["entries"]
             .as_object()
             .into_iter()
@@ -333,8 +385,12 @@ impl State {
         let mut changed = vec![];
         for k in self.opened.keys() {
             let mut opt = self.defaults.clone();
-            if let Some(keywords) = entries.get(k) {
-                opt.keywords = strings(keywords);
+            if let Some(config) = entries.get(k) {
+                if config.is_array() {
+                    opt.keywords = strings(config)
+                } else {
+                    opt.apply(config)
+                }
             }
             if self.configs.get(k) != Some(&opt) {
                 changed.push(k.clone());
@@ -497,7 +553,7 @@ impl State {
                 let k = file.key.clone();
                 self.opened.insert(k.clone(), file);
                 let mut opt = self.defaults.clone();
-                opt.keywords = strings(&p["keywords"]);
+                opt.apply(p);
                 self.configs.insert(k.clone(), opt);
                 self.invalidate(&k, tx);
                 self.publish()
@@ -611,7 +667,7 @@ pub fn run() {
                     break;
                 }
             }
-            Event::Done(k, e, s) => state.done(k, e, s, &tx),
+            Event::Done(k, e, s) => state.done(k, e, s.map(|s| *s), &tx),
             Event::Batch(id, items) => {
                 if state
                     .search

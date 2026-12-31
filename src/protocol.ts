@@ -7,7 +7,18 @@ type Label = { label: string }
 
 export type Site = Location & { offset: number }
 export type Context = { entry: string; sites: Site[]; inactive: [number, number][] }
+export type VariantInfo = {
+  platform: string
+  api: string
+  apis: Record<string, string[]>
+  stages: string[]
+  stage: string
+  keywords: string[]
+  common: string[]
+  scoped: { label: string; defines: string[] }[]
+}
 export type Status = {
+  variant?: VariantInfo
   uri: string
   version?: number
   state: 'analyzing' | 'ready' | 'partial' | 'failed' | 'closed'
@@ -16,6 +27,7 @@ export type Status = {
   groups?: string[][]
   platformLimited?: boolean
   issues?: number
+  reason?: string
   dependencies?: string[]
 }
 export type Diagnostics = {

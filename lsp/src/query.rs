@@ -100,6 +100,11 @@ fn folding(f: &File) -> V {
 
 pub fn inactive(s: &Snapshot, f: &File) -> V {
     let mut marks = vec![0u8; f.lines.len()];
+    for p in &s.skipped {
+        if p.f == f.id {
+            marks[f.line(p.a)..=f.line(p.b.saturating_sub(1))].fill(1);
+        }
+    }
     for u in &s.units {
         for &(p, on) in &u.marks {
             if p.f != f.id {
@@ -333,6 +338,10 @@ impl Cursor<'_> {
                         u.signature(id),
                         0,
                     );
+                }
+                for def in &u.builtins {
+                    let name = def.split('=').next().unwrap();
+                    add(name, 21, format!("{def} · {}", u.label), 0);
                 }
                 let mut seen = Set::default();
                 for (p, n, on, at) in u.macros.iter().rev() {

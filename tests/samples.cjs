@@ -1,6 +1,24 @@
 const fs = require('node:fs')
 const path = require('node:path')
 
+exports.editorBuildSettings = (target, locations = []) => {
+  const int32 = (value) => {
+    const bytes = Buffer.alloc(4)
+    bytes.writeInt32LE(value)
+    return bytes
+  }
+  const header = Buffer.alloc(48)
+  header.writeUInt32BE(22, 8)
+  header.writeBigUInt64BE(BigInt(header.length), 32)
+  const chunks = [header, int32(0), int32(locations.length)]
+  for (const value of locations) {
+    const text = Buffer.from(value)
+    chunks.push(int32(text.length), text, Buffer.alloc((4 - (text.length % 4)) % 4))
+  }
+  chunks.push(int32(target))
+  return Buffer.concat(chunks)
+}
+
 exports.writeSamples = (root) => {
   function write(name, text) {
     const file = path.join(root, name)
@@ -9,6 +27,7 @@ exports.writeSamples = (root) => {
   }
   write('Packages/manifest.json', '{"dependencies":{}}')
   write('ProjectSettings/ProjectVersion.txt', 'm_EditorVersion: 2022.3.0f1\n')
+  write('Library/EditorUserBuildSettings.asset', exports.editorBuildSettings(13))
   write('Assets/Unrelated.hlsl', 'struct Wrong { bool other; }; Wrong GetMainLight();')
   write(
     'Packages/demo/Light.hlsl',

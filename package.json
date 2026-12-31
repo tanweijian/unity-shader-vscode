@@ -35,6 +35,25 @@
     }
   },
   "contributes": {
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "unityshader-variants",
+          "title": "Shader Variants",
+          "icon": "$(symbol-color)"
+        }
+      ]
+    },
+    "views": {
+      "unityshader-variants": [
+        {
+          "id": "unityshader.variantView",
+          "name": "Shader Variants",
+          "type": "webview",
+          "when": "shaderlab.hasShaderTabs"
+        }
+      ]
+    },
     "languages": [
       {
         "id": "shaderlab",
@@ -95,6 +114,26 @@
     ],
     "commands": [
       {
+        "command": "unityshader.platform",
+        "title": "选择目标平台",
+        "category": "Unity Shader Language"
+      },
+      {
+        "command": "unityshader.variants",
+        "title": "管理 Shader 变体",
+        "category": "Unity Shader Language"
+      },
+      {
+        "command": "unityshader.stage",
+        "title": "选择 Shader 阶段",
+        "category": "Unity Shader Language"
+      },
+      {
+        "command": "unityshader.builtins",
+        "title": "查看内置宏",
+        "category": "Unity Shader Language"
+      },
+      {
         "command": "unityshader.api",
         "title": "选择 Graphics API",
         "category": "Unity Shader Language"
@@ -106,7 +145,7 @@
       },
       {
         "command": "unityshader.defines",
-        "title": "设置会话宏",
+        "title": "设置自定义宏",
         "category": "Unity Shader Language"
       },
       {
@@ -126,12 +165,28 @@
       },
       {
         "command": "unityshader.status",
-        "title": "分析状态与选项",
+        "title": "查看分析详情",
         "category": "Unity Shader Language"
       }
     ],
     "menus": {
       "commandPalette": [
+        {
+          "command": "unityshader.platform",
+          "when": "shaderlab.activeEditor"
+        },
+        {
+          "command": "unityshader.variants",
+          "when": "shaderlab.activeEditor"
+        },
+        {
+          "command": "unityshader.stage",
+          "when": "shaderlab.activeEditor"
+        },
+        {
+          "command": "unityshader.builtins",
+          "when": "shaderlab.activeEditor"
+        },
         {
           "command": "unityshader.api",
           "when": "shaderlab.activeEditor"

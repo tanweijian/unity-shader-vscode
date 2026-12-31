@@ -1,4 +1,5 @@
 use super::*;
+use environment::{Environment, Requirements};
 use rayon::prelude::*;
 use std::sync::{
     Mutex,
@@ -10,6 +11,8 @@ pub type Cancel = Arc<AtomicBool>;
 #[derive(Clone, Default, PartialEq)]
 pub struct Options {
     pub api: String,
+    pub platform: String,
+    pub stage: String,
     pub keywords: Vec<String>,
     pub defines: Vec<String>,
 }
@@ -46,6 +49,7 @@ impl Input {
 
 #[derive(Clone)]
 struct Macro {
+    builtin: bool,
     params: Option<Vec<Str>>,
     body: Vec<Tok>,
     def: Span,
@@ -63,7 +67,10 @@ pub struct Expansion {
 #[derive(Default)]
 pub struct Unit {
     pub label: String,
-    pub settings: Vec<String>,
+    settings: UnitSettings,
+    pub builtins: Vec<String>,
+    pub selected: Vec<String>,
+    requirements: Requirements,
     pub ts: Vec<Tok>,
     pub files: Map<Id, Arc<File>>,
     pub includes: Vec<(Span, Id)>,
@@ -84,6 +91,10 @@ pub struct Unit {
 pub struct Snapshot {
     pub file: Arc<File>,
     pub units: Vec<Unit>,
+    pub environment: Environment,
+    pub stages: Vec<String>,
+    pub stage: String,
+    pub skipped: Vec<Span>,
     pub attempted: Set<PathBuf>,
     pub root: PathBuf,
     pub timing: V,
@@ -101,12 +112,25 @@ impl Snapshot {
     }
 
     pub fn depends(&self, p: &Path) -> bool {
-        self.attempted.contains(p) || self.file_at(p).is_some()
+        self.attempted.contains(p)
+            || self.file_at(p).is_some()
+            || self.settings_files().any(|file| path_key(&file) == p)
+    }
+    pub fn settings_files(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        environment::PROJECT_FILES
+            .into_iter()
+            .chain(
+                self.environment
+                    .watch_module
+                    .then_some("Packages/manifest.json"),
+            )
+            .map(|name| self.root.join(name))
     }
 }
 
 struct Processor<'a> {
     input: &'a Input,
+    env: &'a Environment,
     u: Unit,
     defs: Map<Str, Macro>,
     stack: Vec<Arc<File>>,
@@ -155,9 +179,17 @@ fn args(t: &[Tok], i: usize) -> Option<(Vec<&[Tok]>, usize)> {
 }
 
 impl<'a> Processor<'a> {
-    fn new(input: &'a Input, stage: &str, extra: &[String], discovery: bool) -> Self {
+    fn new(
+        input: &'a Input,
+        env: &'a Environment,
+        stage: &str,
+        extra: &[String],
+        builtins: &[String],
+        discovery: bool,
+    ) -> Self {
         let mut p = Self {
             input,
+            env,
             u: Unit::default(),
             defs: Map::default(),
             stack: vec![],
@@ -169,27 +201,24 @@ impl<'a> Processor<'a> {
             depth: 0,
             unknown: false,
         };
-        let api = if input.options.api.is_empty() {
-            "VULKAN"
-        } else {
-            &input.options.api
-        };
-        p.set(&format!("SHADER_API_{}", api.to_uppercase()));
-        p.set("UNITY_VERSION=202230");
+        for def in env.common.iter().chain(builtins) {
+            p.set(def, true)
+        }
         if !stage.is_empty() {
-            p.set(&format!("SHADER_STAGE_{}", stage.to_uppercase()))
+            p.set(&format!("SHADER_STAGE_{}", stage.to_uppercase()), true)
         }
         for s in input.options.defines.iter().chain(extra) {
-            p.set(s)
+            p.set(s, false)
         }
         p
     }
 
-    fn set(&mut self, define: &str) {
+    fn set(&mut self, define: &str, builtin: bool) {
         let (name, value) = define.split_once('=').unwrap_or((define, "1"));
         self.defs.insert(
             name.into(),
             Macro {
+                builtin,
                 params: None,
                 body: blank(value),
                 def: Span::default(),
@@ -325,14 +354,8 @@ impl<'a> Processor<'a> {
 
     fn condition(&mut self, op: &str, t: &[Tok]) -> bool {
         self.unknown = t.iter().any(|x| {
-            (matches!(
-                x.t(),
-                "SHADER_API_MOBILE"
-                    | "SHADER_API_DESKTOP"
-                    | "UNITY_ANDROID"
-                    | "UNITY_IOS"
-                    | "UNITY_STANDALONE"
-            ) || x.t().starts_with("UNITY_PLATFORM_"))
+            !self.env.platform_known
+                && environment::known_platform_macro(x.t())
                 && !self.defs.contains_key(x.t())
         });
         self.u.uncertain |= self.unknown;
@@ -421,7 +444,8 @@ impl<'a> Processor<'a> {
                         }
                     }
                 }
-                self.u.stages.push((k.into(), name.t().into(), extra));
+                let stage = if k == "kernel" { "compute" } else { k };
+                self.u.stages.push((stage.into(), name.t().into(), extra));
             } else {
                 self.u.entries.push((name.p, name.s.clone()));
             }
@@ -437,7 +461,9 @@ impl<'a> Processor<'a> {
                     }
                 })
                 .collect();
-            if group.is_empty() {
+            let mut seen = Set::default();
+            group.retain(|name| seen.insert(name.clone()));
+            if group.iter().all(|name| name == "_") {
                 return;
             }
             if group.len() == 1 && k.starts_with("shader_feature") {
@@ -448,29 +474,25 @@ impl<'a> Processor<'a> {
                 .find(|n| self.input.options.keywords.contains(n))
                 .or_else(|| group.iter().find(|n| *n == "_"))
                 .unwrap_or(&group[0]);
-            let suffix = k.rsplit('_').next().unwrap();
-            if selected != "_" {
-                let stage = if matches!(
-                    suffix,
-                    "vertex" | "fragment" | "geometry" | "domain" | "hull"
-                ) {
-                    suffix
-                } else {
-                    ""
-                };
-                if self.discovery {
-                    self.u.keywords.push((stage.into(), selected.clone()));
+            let stage = match k.rsplit('_').next().unwrap() {
+                suffix
+                @ ("vertex" | "fragment" | "geometry" | "domain" | "hull" | "raytracing") => suffix,
+                _ => "",
+            };
+            if self.discovery && selected != "_" {
+                self.u.keywords.push((stage.into(), selected.clone()));
+            }
+            if stage.is_empty() || stage == self.stage {
+                if selected != "_" {
+                    self.set(selected, false);
+                    self.u.selected.push(selected.clone())
                 }
-                if stage.is_empty() || stage == self.stage {
-                    self.set(selected)
+                if !self.discovery {
+                    self.u.groups.push(group)
                 }
             }
-            if !self.discovery {
-                self.u.groups.push(group);
-            }
-        } else if k == "target" {
-            let s = name.t().replace('.', "");
-            self.set(&format!("SHADER_TARGET={s}"))
+        } else if self.discovery && matches!(k, "target" | "require") {
+            self.u.requirements.add(k, &t[1..]);
         }
     }
 
@@ -524,6 +546,13 @@ impl<'a> Processor<'a> {
             let op = word(ts, begin + 1);
             let t = &ts[begin + 2..i];
             let p = ts[begin].p.through(ts[i - 1].p);
+            // A directive can be active in one stage and inactive in another.
+            if !matches!(op, "if" | "ifdef" | "ifndef" | "elif" | "else" | "endif") {
+                self.u.marks.push((p, active));
+                if limited.contains(&true) {
+                    self.u.limited.insert(p);
+                }
+            }
             match op {
                 "if" | "ifdef" | "ifndef" => {
                     let on = active && self.condition(op, t);
@@ -550,7 +579,7 @@ impl<'a> Processor<'a> {
                         self.u.issues.push((p, "孤立的 #endif".into(), 1))
                     }
                 }
-                _ if !active => self.u.marks.push((p, false)),
+                _ if !active => {}
                 "define" | "undef" if !t.is_empty() => {
                     let n = &t[0];
                     let mut j = 1;
@@ -579,6 +608,13 @@ impl<'a> Processor<'a> {
                     self.defs.insert(
                         n.s.clone(),
                         Macro {
+                            builtin: matches!(
+                                n.t(),
+                                "UNITY_REVERSED_Z"
+                                    | "UNITY_UV_STARTS_AT_TOP"
+                                    | "UNITY_NEAR_CLIP_VALUE"
+                                    | "UNITY_RAW_FAR_CLIP_VALUE"
+                            ),
                             def: n.p,
                             params,
                             body: t[j..].to_vec(),
@@ -643,6 +679,19 @@ impl<'a> Processor<'a> {
         for part in &program.parts {
             self.process(f.clone(), *part, true)
         }
+        if !self.discovery {
+            for (name, definition) in &self.defs {
+                if definition.builtin {
+                    let value = join(&definition.body);
+                    self.u.builtins.push(if value == "1" || value.is_empty() {
+                        name.to_string()
+                    } else {
+                        format!("{name}={value}")
+                    });
+                }
+            }
+            self.u.builtins.sort();
+        }
         self.u
     }
 }
@@ -651,49 +700,113 @@ pub fn analyze(input: &Input, file: Arc<File>) -> Option<Snapshot> {
     rebuild(input, file, vec![])
 }
 
+#[derive(Default, PartialEq)]
+struct UnitSettings {
+    extra: Vec<String>,
+    builtins: Vec<String>,
+}
+
+struct Job<'a> {
+    program: &'a lab::Program,
+    stage: String,
+    label: String,
+    settings: UnitSettings,
+    previous: Option<Unit>,
+}
+
 pub fn rebuild(input: &Input, file: Arc<File>, mut reusable: Vec<Unit>) -> Option<Snapshot> {
     use std::time::Instant;
     let start = Instant::now();
+    let environment = Environment::read(&input.root, &input.options);
     let mut jobs = vec![];
+    let mut stages = vec![];
     for program in &file.lab.programs {
         if input.cancel.load(Ordering::Relaxed) {
             return None;
         }
-        let disc = Processor::new(input, "", &[], true).program(&file, program);
-        let mut stages = disc.stages;
-        if stages.is_empty() {
-            stages.push(Default::default())
+        let disc = Processor::new(input, &environment, "", &[], &[], true).program(&file, program);
+        let names: Vec<_> = disc
+            .stages
+            .iter()
+            .map(|(stage, _, _)| stage.clone())
+            .collect();
+        for name in &names {
+            if !stages.contains(name) {
+                stages.push(name.clone())
+            }
         }
-        for (stage, name, mut extra) in stages {
+        let mut entries = disc.stages;
+        if entries.is_empty() {
+            entries.push(Default::default())
+        }
+        for (stage, name, mut extra) in entries {
             extra.extend(
                 disc.keywords
                     .iter()
                     .filter(|(key, _)| key.is_empty() || key == &stage)
                     .map(|(_, s)| s.clone()),
             );
+            let builtins = disc.requirements.defines(&names, &extra);
             let label = format!("{} {} {}", program.name, stage, name)
                 .trim()
                 .to_string();
-            let previous = reusable
-                .iter()
-                .position(|u| u.label == label && u.settings == extra)
-                .map(|i| reusable.swap_remove(i));
-            jobs.push((program, stage, label, extra, previous))
+            jobs.push(Job {
+                program,
+                stage,
+                label,
+                settings: UnitSettings { extra, builtins },
+                previous: None,
+            })
         }
     }
+    let stage = stages
+        .iter()
+        .find(|s| **s == input.options.stage)
+        .cloned()
+        .unwrap_or_default();
+    let mut skipped = vec![];
+    if !stage.is_empty() {
+        jobs.retain(|job| job.stage == stage);
+        let included: Set<_> = jobs
+            .iter()
+            .filter_map(|job| job.program.parts.last())
+            .collect();
+        for program in &file.lab.programs {
+            if let Some(&(a, b)) = program.parts.last()
+                && !included.contains(&(a, b))
+                && a < b
+            {
+                skipped.push(file.ts[a].p.through(file.ts[b - 1].p));
+            }
+        }
+    }
+    // A changed include_with_pragmas can change the requirements of another unit.
+    for job in &mut jobs {
+        job.previous = reusable
+            .iter()
+            .position(|u| u.label == job.label && u.settings == job.settings)
+            .map(|i| reusable.swap_remove(i));
+    }
     let discovery = start.elapsed().as_micros() as u64;
-    let reused = jobs.iter().filter(|job| job.4.is_some()).count();
+    let reused = jobs.iter().filter(|job| job.previous.is_some()).count();
     let work = jobs
         .into_par_iter()
-        .map(|(prog, stage, label, extra, previous)| {
-            if let Some(unit) = previous {
+        .map(|job| {
+            if let Some(unit) = job.previous {
                 return Some((unit, 0, 0, 0));
             }
             let now = Instant::now();
-            let key = if stage == "kernel" { "compute" } else { &stage };
-            let mut u = Processor::new(input, key, &extra, false).program(&file, prog);
-            u.label = label;
-            u.settings = extra;
+            let mut u = Processor::new(
+                input,
+                &environment,
+                &job.stage,
+                &job.settings.extra,
+                &job.settings.builtins,
+                false,
+            )
+            .program(&file, job.program);
+            u.label = job.label;
+            u.settings = job.settings;
             u.issues
                 .extend(file.lab.issues.iter().map(|(p, s)| (*p, s.clone(), 1)));
             let pp = now.elapsed().as_micros() as u64;
@@ -726,6 +839,10 @@ pub fn rebuild(input: &Input, file: Arc<File>, mut reusable: Vec<Unit>) -> Optio
     Some(Snapshot {
         file,
         units,
+        environment,
+        stages,
+        stage,
+        skipped,
         root: input.root.clone(),
         attempted: input.resolved.lock().unwrap().keys().cloned().collect(),
         timing,

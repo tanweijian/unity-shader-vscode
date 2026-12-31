@@ -10,11 +10,14 @@ TypeScript 客户端通过 stdio 调用本地 Rust 语言服务。用户操作�
 
 ## 分析和编辑边界
 
-- 每个程序块、Pass、Stage 或 Kernel 分开预处理，合并相同原文位置。窗口共享 API，关键字按工作区和入口保存。所有选项仅存于内存。重启语言服务会重发，关闭窗口后重置。
+- 每个程序块、Pass、Stage 或 Kernel 分开预处理，合并相同原文位置。目标平台、API、阶段、关键字和自定义宏按工作区和分析入口保存在内存中。重启语言服务会重发，关闭窗口后重置。打开共用头文件时，变体面板和语言查询使用同一个入口。
+- 平台默认跟随 Unity Editor 当前的 Build Target，读取 `Library/EditorUserBuildSettings.asset` 的 `m_ActiveBuildTarget`。无法读取或识别该平台时，默认使用 Windows。图形 API 使用 `ProjectSettings/ProjectSettings.asset` 中该平台的显式顺序，开启自动选择或缺少有效配置时，扩展默认使用 Direct3D 11。平台和 API 仍可手动选择，也可选择“跟随 Unity 当前平台”恢复自动模式。
+- 服务读取 `ProjectSettings/ProjectVersion.txt`、`ProjectSettings/ProjectSettings.asset` 和 `Library/EditorUserBuildSettings.asset`，监听这些文件的磁盘变化。按工程版本、平台、API、色彩空间、精度和编码设置推导宏。开启虚拟纹理时还会核对包清单中的模块声明。不能确认的工程开关不注入。不会导入 C# 脚本宏。
+- 预处理先收集阶段、关键字组、`#pragma target` 和 `#pragma require`，再按阶段设置宏并重新处理整个程序块。目标等级和特性对应关系参见 [Unity 编译目标文档](https://docs.unity3d.com/2022.3/Documentation/Manual/SL-ShaderCompileTargets.html)。平台能力使用 API 级别的模拟值，不探测具体 GPU。由头文件提供的 `UNITY_REVERSED_Z` 等宏按实际引入结果显示。
 - 依赖查找覆盖当前目录、引入链、Unity 工程根、嵌入包、本地 file 依赖和 Library/PackageCache。可读未保存文本。仅监听活动依赖，最后一个支持的标签关闭后退出服务。不会在 Unity 工程写入索引或配置。
 - 类型推导覆盖常见标量、向量、矩阵、结构体、数组、别名、常用资源和内建函数。函数按可见性、参数个数、方向和转换代价筛选。无法唯一选择时保留候选。内建签名表的实际范围见 `lsp/src/semantics/types.rs`。
 - F2 仅在能证明当前文件内的改写安全时提供编辑。跨文件、入口函数、宏展开、拼接、存在歧义或未验证引用时保留只读导航。ShaderLab Property 与同名 HLSL 符号各自独立。可先预览引用或搜索工程。
-- “部分可用”可能表示缺少依赖或平台宏。悬浮状态栏查看原因。图形 API 不推定操作系统，可通过 **Unity Shader Language: 设置会话宏** 显式提供项目环境，例如 `UNITY_ANDROID, SHADER_API_MOBILE, QUALITY=2`。缺少平台宏时按未定义求值，相关不确定分支不会一律置灰。
+- 分析完成时隐藏状态图标。分析中、部分可用或失败时可悬停查看原因，点击查看详情。未选平台时，依赖平台宏的分支可能无法确定。选定后，已知互斥平台宏按未定义求值，不触发“部分可用”。
 - 诊断聚焦明确的指令、依赖、分隔符和分量访问问题。语法恢复节点本身不产生错误。服务面向源码导航，不运行 Unity 编译器，不注入 Editor 的隐式头文件或模拟全部平台内建规则。
 
 ## 开发与验证
@@ -29,7 +32,7 @@ TypeScript 客户端通过 stdio 调用本地 Rust 语言服务。用户操作�
 | `pnpm server` | 编译 Rust 服务并将可执行文件复制到 `bin/` |
 | `pnpm build` | 构建服务端和客户端 |
 | `pnpm test` | 构建后运行 Rust 单元测试和 stdio 协议测试，校验扩展与服务版本一致 |
-| `pnpm test:editor` | 隔离验证默认与自定义语言关联、单文件、仅 Assets、多根工作区、工程标记增删及服务生命周期 |
+| `pnpm test:editor` | 隔离验证状态栏、辅助侧边栏、头文件入口、默认与自定义语言关联、单文件、仅 Assets、多根工作区、工程标记增删及服务生命周期 |
 | `pnpm package` | 更新第三方许可清单，将 Windows x64 VSIX 输出到 `dist/` |
 | `cargo clippy --manifest-path lsp/Cargo.toml --release --all-targets -- -D warnings` | Rust 静态检查 |
 
@@ -76,9 +79,13 @@ git push origin 0.1.0
 | 文件 | 职责 |
 | --- | --- |
 | `src/projects.ts`、`src/extension.ts` | 工程识别、标签页、会话选择、版本检查和显示 |
+| `src/variants.ts` | 状态栏、平台和 API 选择、阶段与内置宏菜单 |
+| `src/variantPanel.ts`、`media/variants.*` | 辅助侧边栏、按声明分组的圆角按钮、搜索与重置 |
 | `src/protocol.ts`、`src/providers.ts` | 客户端消息类型、坐标转换和 VS Code 语言功能注册 |
 | `lsp/src/server.rs`、`lsp/src/server/search.rs` | LSP 消息、分析调度、生命周期和临时搜索 |
 | `lsp/src/source.rs`、`lsp/src/lab.rs` | UTF-16 行索引、文件共享、词法和 ShaderLab 层级 |
+| `lsp/src/editor_settings.rs` | 只读解析 Unity Editor 的当前构建目标 |
+| `lsp/src/environment.rs` | 工程配置、平台能力、编译目标及特性宏 |
 | `lsp/src/pp.rs`、`lsp/src/expr.rs` | 预处理、展开来源、依赖和整数条件表达式 |
 | `lsp/src/semantics.rs`、`lsp/src/semantics/types.rs` | Tree-sitter 结构提取、作用域、绑定、资源方法和类型推导 |
 | `lsp/src/query.rs` | 跨单元查询、候选排序、导航及安全改名 |

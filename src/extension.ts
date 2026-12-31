@@ -2,6 +2,8 @@ import * as v from 'vscode'
 import * as rpc from 'vscode-jsonrpc/node'
 import { spawn, ChildProcess } from 'node:child_process'
 import * as path from 'node:path'
+import { Variant, VariantBars, editVariant, showDetails } from './variants'
+import { VariantPanel } from './variantPanel'
 import { UnityProjects } from './projects'
 import { registerProviders } from './providers'
 import {
@@ -23,7 +25,7 @@ const extension = (uri: v.Uri) => path.extname(uri.fsPath).slice(1).toLowerCase(
 const isEntry = (uri: v.Uri) => entryExtensions.includes(extension(uri))
 const target = (d: Doc) => ({ uri: d.uri.toString(), version: d.version })
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-const session = { api: 'VULKAN', defines: [] as string[], choices: new Map<string, string[]>() }
+const choices = new Map<string, Variant>()
 let service: Service | undefined
 
 class Service {
@@ -40,7 +42,8 @@ class Service {
   private readonly entries = new Map<string, { entry: string; site?: Site }>()
   private readonly manual = new Map<string, Doc>()
   private readonly diagnostics = v.languages.createDiagnosticCollection('shaderlab')
-  private readonly bar = v.window.createStatusBarItem(v.StatusBarAlignment.Right, 80)
+  private readonly bars = new VariantBars()
+  private panel?: VariantPanel
   private readonly dim = v.window.createTextEditorDecorationType({ opacity: '0.48', isWholeLine: true })
   private timer?: NodeJS.Timeout
   private refreshTimer?: NodeJS.Timeout
@@ -66,9 +69,10 @@ class Service {
     const syncDocument = (d: Doc) => {
       if (this.supported(d)) this.syncSoon()
     }
-    this.bar.name = this.displayName
-    this.bar.command = 'unityshader.status'
     add(
+      v.window.registerWebviewViewProvider('unityshader.variantView', {
+        resolveWebviewView: (view) => this.bindVariants(view),
+      }),
       v.window.tabGroups.onDidChangeTabs((e) => {
         if (e.closed.length) {
           this.tabClosedAt = Date.now()
@@ -108,7 +112,19 @@ class Service {
       pattern: new v.RelativePattern(folder, '**/*.{' + shaderExtensions.join(',') + '}'),
     }))
     add(registerProviders(selector, this.query.bind(this), this.rememberEntry.bind(this)))
-    for (const id of ['api', 'keywords', 'entry', 'defines', 'restart', 'status', 'search'])
+    for (const id of [
+      'platform',
+      'api',
+      'variants',
+      'stage',
+      'builtins',
+      'keywords',
+      'entry',
+      'defines',
+      'restart',
+      'status',
+      'search',
+    ])
       add(v.commands.registerCommand('unityshader.' + id, () => this.command(id)))
     this.display()
     this.syncSoon()
@@ -121,10 +137,14 @@ class Service {
       this.contexts.get(key(d.uri)) ?? (await this.query('shaderlab/context', d, undefined, token))
     if (!ctx) return
     const site = ctx.sites.find((x) => range(x.range).contains(p) && key(x.uri) === key(destination))
-    this.entries.set(key(destination), {
+    const k = key(destination)
+    this.contexts.delete(k)
+    this.manual.delete(k)
+    this.entries.set(k, {
       entry: ctx.entry,
       site: site && { ...site, uri: d.uri.toString() },
     })
+    this.refreshSoon()
   }
 
   private contains(uri: v.Uri) {
@@ -202,16 +222,29 @@ class Service {
   private open(d: Doc) {
     const k = key(d.uri)
     if (this.opened.has(k) || !this.connection || d.isClosed || !this.supported(d)) return
+    if (!this.opened.size) void v.commands.executeCommand('setContext', 'shaderlab.hasShaderTabs', true)
     this.opened.set(k, d)
     this.connection.sendNotification('textDocument/didOpen', {
       sequence: ++this.sequence,
       textDocument: { ...target(d), languageId: d.languageId, text: d.getText() },
-      keywords: session.choices.get(this.choiceKey(d)) ?? [],
+      ...this.variant(d),
     })
   }
 
   private choiceKey(d: Doc) {
     return (v.workspace.getWorkspaceFolder(d.uri)?.uri.toString() ?? '') + '|' + key(d.uri)
+  }
+
+  private variant(d: Doc): Variant {
+    return (
+      choices.get(this.choiceKey(d)) ?? {
+        platform: '',
+        api: '',
+        stage: '',
+        keywords: [],
+        defines: [],
+      }
+    )
   }
 
   private async ensure() {
@@ -238,6 +271,12 @@ class Service {
         d = this.opened.get(k)
       if (!d || (s.state !== 'failed' && s.version !== d.version)) return
       if (s.dependencies) this.dependencyUris.set(k, new Set(s.dependencies))
+      // Progress notifications omit the variant. Keep the last selection for this entry.
+      if (s.state === 'analyzing') {
+        const previous = this.states.get(k)
+        s.variant = previous?.variant
+        s.groups = previous?.groups
+      }
       this.states.set(k, s)
       this.display()
       if (s.state !== 'analyzing') {
@@ -287,13 +326,10 @@ class Service {
   private configure() {
     this.revision++
     this.clearViews()
-    const entries: Record<string, string[]> = {}
-    for (const d of this.opened.values())
-      entries[d.uri.toString()] = session.choices.get(this.choiceKey(d)) ?? []
+    const entries: Record<string, Variant> = {}
+    for (const d of this.opened.values()) entries[d.uri.toString()] = this.variant(d)
     this.connection?.sendNotification('shaderlab/configure', {
       sequence: ++this.sequence,
-      api: session.api,
-      defines: session.defines,
       entries,
     })
   }
@@ -303,6 +339,7 @@ class Service {
     const c = this.connection,
       child = this.child
     if (!c || !child) return
+    void v.commands.executeCommand('setContext', 'shaderlab.hasShaderTabs', false)
     this.generation++
     this.revision++
     this.connection = undefined
@@ -316,7 +353,7 @@ class Service {
     for (const w of this.watchers.values()) w.dispose()
     this.watchers.clear()
     this.clearViews()
-    this.bar.hide()
+    this.bars.hide()
     const end = new Promise<void>((resolve) => child.once('exit', () => resolve()))
     try {
       await Promise.race([c.sendRequest('shutdown', null), pause(600)])
@@ -356,7 +393,13 @@ class Service {
       const result = await (t
         ? this.connection.sendRequest<Responses[M] | null>(m, args, t)
         : this.connection.sendRequest<Responses[M] | null>(m, args))
-      if (rev === this.revision && !d.isClosed && version === d.version && !t?.isCancellationRequested)
+      if (
+        rev === this.revision &&
+        link === this.entries.get(key(d.uri)) &&
+        !d.isClosed &&
+        version === d.version &&
+        !t?.isCancellationRequested
+      )
         return result ?? undefined
     } catch (e) {
       if (t?.isCancellationRequested || this.revision !== rev) return
@@ -419,36 +462,66 @@ class Service {
   private display() {
     if (this.disposed) return
     const d = v.window.activeTextEditor?.document
-    const active = !!d && this.supported(d)
+    const active = !!d && !d.isClosed && this.supported(d)
     if (this.activeEditor !== active) {
       this.activeEditor = active
       void v.commands.executeCommand('setContext', 'shaderlab.activeEditor', active)
     }
     if (!d || !active) {
-      this.bar.hide()
+      this.bars.hide()
+      this.panel?.clear()
       return
     }
-    const k = key(d.uri),
-      s = this.states.get(key(this.contexts.get(k)?.entry ?? d.uri))
-    const state =
-      !s || s.state === 'analyzing'
-        ? '$(sync~spin) 分析中'
-        : s.state === 'ready'
-          ? '$(check) 可用'
-          : s.state === 'partial'
-            ? '$(info) 部分可用'
-            : '$(error) 分析失败'
-    this.bar.text = this.displayName + ' · ' + session.api + ' · ' + state
-    this.bar.tooltip = [
-      s?.uri && v.Uri.parse(s.uri).fsPath,
-      s?.units && s.units + ' 个分析单元，' + s.files + ' 个文件',
-      s?.platformLimited && '平台专属宏未指定，按未定义处理',
-      s?.issues && s.issues + ' 条阶段诊断',
-      '点击切换分析选项',
-    ]
-      .filter(Boolean)
-      .join('\n')
-    this.bar.show()
+    const k = key(d.uri)
+    const entry = key(this.contexts.get(k)?.entry ?? this.entries.get(k)?.entry ?? d.uri)
+    const doc = this.opened.get(entry) ?? d
+    const config = this.variant(doc)
+    const state = this.states.get(entry)
+    this.bars.show(config, state)
+    this.panel?.update(d, doc, !isEntry(d.uri), config, state)
+  }
+
+  private applyVariant(doc: Doc, next: Variant) {
+    if (
+      this.opened.get(key(doc.uri)) !== doc ||
+      JSON.stringify(next) === JSON.stringify(this.variant(doc))
+    )
+      return
+    choices.set(this.choiceKey(doc), next)
+    this.configure()
+  }
+
+  private bindVariants(view: v.WebviewView) {
+    const panel = new VariantPanel(this.context.extensionUri, view, async ({ action, group, value }) => {
+      const { entry, source, status } = panel
+      if (
+        this.panel !== panel ||
+        !entry ||
+        !source ||
+        source !== v.window.activeTextEditor?.document ||
+        !this.opened.has(key(source.uri))
+      )
+        return
+      const config = this.variant(entry)
+      if (action === 'entry') return this.selectEntry(source)
+      if (action === 'stage' && value !== undefined) {
+        this.applyVariant(entry, { ...config, stage: value })
+      } else if (action === 'reset' || (action === 'keyword' && group)) {
+        const remove = new Set(group ?? status?.groups?.flat())
+        const keywords = config.keywords.filter((k) => !remove.has(k))
+        if (value && value !== '_') keywords.push(value)
+        this.applyVariant(entry, { ...config, keywords })
+      } else {
+        const next = await editVariant(action, config, status)
+        if (next) this.applyVariant(entry, next)
+      }
+    })
+    this.panel = panel
+    view.onDidChangeVisibility(() => this.display())
+    view.onDidDispose(() => {
+      if (this.panel === panel) this.panel = undefined
+    })
+    this.display()
   }
 
   private async command(id: string) {
@@ -458,85 +531,31 @@ class Service {
       await this.sync()
       return
     }
-    if (!d || !this.supported(d)) {
+    if (!d || d.isClosed || !this.supported(d)) {
       void v.window.showInformationMessage('请先打开 ShaderLab 或 HLSL 文件')
       return
     }
     await this.ensure()
     this.open(d)
-    if (id === 'status') {
-      const options = [
-        ['api', 'Graphics API · ' + session.api],
-        ['keywords', '入口关键字'],
-        ['defines', '会话宏'],
-        ['entry', '切换头文件入口'],
-        ['search', '工程符号搜索'],
-        ['restart', '重启服务'],
-      ]
-      const pick = await v.window.showQuickPick(
-        options.map(([command, label]) => ({ label, command })),
-        { title: this.bar.text },
+    if (id === 'entry') return this.selectEntry(d)
+    if (id === 'search') return this.search(d)
+    const k = key(d.uri)
+    if (id === 'status')
+      return showDetails(
+        this.states.get(key(this.contexts.get(k)?.entry ?? this.entries.get(k)?.entry ?? d.uri)),
       )
-      if (pick) await this.command(pick.command)
-    } else if (id === 'api') {
-      const api = await v.window.showQuickPick(
-        ['VULKAN', 'D3D11', 'METAL', 'GLCORE', 'GLES3', 'GLES', 'PS5', 'XBOXONE', 'SWITCH'],
-        { title: 'Graphics API · 当前窗口' },
-      )
-      if (api && api !== session.api) {
-        session.api = api
-        this.configure()
-      }
-    } else if (id === 'defines') {
-      const s = await v.window.showInputBox({
-        title: '会话宏 · 当前窗口',
-        value: session.defines.join(', '),
-        prompt: '用逗号分隔，例如 UNITY_ANDROID, MY_VALUE=2',
-        validateInput: (s) =>
-          s.split(',').every((t) => !t.trim() || /^[a-z_]\w*(=.+)?$/i.test(t.trim()))
-            ? undefined
-            : '使用 NAME 或 NAME=value',
-      })
-      if (s !== undefined) {
-        session.defines = s
-          .split(',')
-          .map((x) => x.trim())
-          .filter(Boolean)
-        this.configure()
-      }
-    } else if (id === 'keywords') await this.selectKeywords(d)
-    else if (id === 'entry') await this.selectEntry(d)
-    else if (id === 'search') await this.search(d)
-  }
-
-  private async selectKeywords(d: Doc) {
     const ctx = await this.query('shaderlab/context', d)
-    if (!ctx) return
-    const doc = this.opened.get(key(ctx.entry))
-    const groups = this.states.get(key(ctx.entry))?.groups
-    if (!doc || !groups?.length) {
-      void v.window.showInformationMessage('当前入口没有可选关键字组')
-      return
+    const entry = key(ctx?.entry ?? this.entries.get(k)?.entry ?? d.uri)
+    const doc = this.opened.get(entry)
+    if (!doc || d !== v.window.activeTextEditor?.document) return
+    if (id === 'variants' || id === 'keywords') {
+      if (ctx) this.contexts.set(k, ctx)
+      this.display()
+      return v.commands.executeCommand('unityshader.variantView.focus', { preserveFocus: true })
     }
-    const current = session.choices.get(this.choiceKey(doc)) ?? []
-    const group = await v.window.showQuickPick(
-      groups.map((g) => ({
-        label: g.find((x) => current.includes(x)) ?? (g.includes('_') ? '关闭' : g[0]),
-        description: g.join(' / '),
-        g,
-      })),
-      { title: path.basename(doc.fileName) + ' · 关键字组', matchOnDescription: true },
-    )
-    if (!group) return
-    const choice = await v.window.showQuickPick(
-      group.g.map((x) => ({ label: x === '_' ? '关闭' : x, x })),
-      { title: group.description },
-    )
-    if (!choice) return
-    const next = current.filter((x) => !group.g.includes(x))
-    if (choice.x !== '_') next.push(choice.x)
-    session.choices.set(this.choiceKey(doc), next)
-    this.configure()
+    const config = this.variant(doc)
+    const next = await editVariant(id, config, this.states.get(entry))
+    if (next) this.applyVariant(doc, next)
   }
 
   private async selectEntry(d: Doc) {
@@ -574,7 +593,9 @@ class Service {
       if (pick.u) this.entries.set(k, { entry: pick.u })
       else this.entries.delete(k)
     }
+    this.contexts.delete(k)
     this.revision++
+    this.display()
     this.syncSoon()
     this.refreshSoon()
   }
@@ -637,7 +658,7 @@ class Service {
     for (const sub of this.subscriptions) sub.dispose()
     if (this.activeEditor) void v.commands.executeCommand('setContext', 'shaderlab.activeEditor', false)
     await this.stop()
-    this.bar.dispose()
+    this.bars.dispose()
     this.dim.dispose()
     this.diagnostics.dispose()
     this.output.dispose()
@@ -649,7 +670,9 @@ class Service {
       tabClosedAt: this.tabClosedAt,
       closedAt: this.closedAt,
       pid: this.child?.pid,
-      api: session.api,
+      bars: this.bars.inspect(),
+      panel: this.panel?.view,
+      contexts: [...this.contexts.entries()],
       roots: this.roots.map((f) => f.uri.fsPath),
       activeEditor: this.activeEditor,
       states: [...this.states.values()],

@@ -33,7 +33,9 @@ export class UnityProjects {
         folder,
         '{' + [...markers, 'Packages', 'ProjectSettings'].join(',') + '}',
       )
-      const watcher = v.workspace.createFileSystemWatcher(pattern, false, true, false)
+      // Rapid replacement of a marker may be reported as a change on Windows.
+      const watcher = v.workspace.createFileSystemWatcher(pattern)
+      watcher.onDidChange(() => this.refresh())
       watcher.onDidCreate(() => this.refresh())
       watcher.onDidDelete(() => this.refresh())
       this.watchers.push(watcher)

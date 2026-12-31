@@ -1,3 +1,5 @@
+mod editor_settings;
+mod environment;
 mod expr;
 mod lab;
 mod pp;

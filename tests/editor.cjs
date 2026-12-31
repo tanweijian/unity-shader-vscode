@@ -248,6 +248,7 @@ exports.run = async () => {
       }
     }, 'process exit')
     results.lifecycle = 'split, preview, restart, exit'
+    results.variants = await require('./variant-editor.cjs')(root, inspect, until)
     if (process.env.SHADERLAB_PROBE) {
       const doc = await v.workspace.openTextDocument(process.env.SHADERLAB_PROBE)
       await v.window.showTextDocument(doc, { preview: false })

@@ -10,3 +10,5 @@
 !icons/logo.png
 !bin/shaderlab-lsp.exe
 !out/extension.js
+!media/variants.css
+!media/variants.js
