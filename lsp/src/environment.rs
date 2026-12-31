@@ -38,6 +38,24 @@ pub fn known_platform_macro(name: &str) -> bool {
         )
 }
 
+fn host_platform() -> &'static str {
+    match std::env::consts::OS {
+        "macos" => "OSX",
+        "linux" => "LINUX",
+        _ => "WINDOWS",
+    }
+}
+
+// First entry is the fallback when Unity uses automatic graphics APIs.
+fn desktop_apis(platform: &str) -> Option<&'static [&'static str]> {
+    match platform {
+        "WINDOWS" => Some(&["D3D11", "D3D12", "VULKAN", "GLCORE"]),
+        "OSX" => Some(&["METAL", "GLCORE"]),
+        "LINUX" => Some(&["VULKAN", "GLCORE"]),
+        _ => None,
+    }
+}
+
 // GraphicsDeviceType is serialized as little-endian 32-bit values in m_APIs.
 fn graphics_apis(hex: &str) -> Vec<&'static str> {
     if !hex.is_ascii() || !hex.len().is_multiple_of(8) {
@@ -177,13 +195,17 @@ impl Environment {
                 && row.get("m_Automatic") == Some(&"0")
                 && let Some(hex) = row.get("m_APIs")
             {
-                env.apis.insert(platform, graphics_apis(hex));
+                let mut apis = graphics_apis(hex);
+                if let Some(allowed) = desktop_apis(platform) {
+                    apis.retain(|api| allowed.contains(api));
+                }
+                env.apis.insert(platform, apis);
             }
         }
         let platform = if opt.platform.is_empty() {
             crate::editor_settings::active_build_target(&root.join(editor_file))
                 .and_then(crate::editor_settings::platform_macro)
-                .unwrap_or("WINDOWS")
+                .unwrap_or_else(host_platform)
         } else {
             opt.platform.as_str()
         };
@@ -191,6 +213,7 @@ impl Environment {
             env.apis
                 .get(platform)
                 .and_then(|apis| apis.first().copied())
+                .or_else(|| desktop_apis(platform).map(|apis| apis[0]))
                 .unwrap_or("D3D11")
         } else {
             opt.api.as_str()

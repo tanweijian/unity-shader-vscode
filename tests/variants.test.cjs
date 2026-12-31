@@ -83,9 +83,66 @@ test('incomplete target pragma and unavailable Editor settings use defaults', as
   const file = path.join(root, 'Library/EditorUserBuildSettings.asset')
   for (const data of [Buffer.alloc(16), editorBuildSettings(999), null]) {
     const { variant } = await changed(file, data)
-    assert.equal(variant.platform, 'WINDOWS')
-    assert.equal(variant.api, 'D3D11')
+    const [platform, api] = {
+      win32: ['WINDOWS', 'D3D11'],
+      darwin: ['OSX', 'METAL'],
+      linux: ['LINUX', 'VULKAN'],
+    }[process.platform]
+    assert.equal(variant.platform, platform)
+    assert.equal(variant.api, api)
+    check(variant.common, ['UNITY_PLATFORM_' + platform, 'SHADER_API_' + api])
   }
+})
+test('desktop targets, API precedence, macros and active branches move together', async (t) => {
+  const { root, asset, changed, configure, context } = await setup(
+    t,
+    `#pragma fragment F
+#if SHADER_API_D3D11
+float windows;
+#elif SHADER_API_METAL
+float mac;
+#elif SHADER_API_VULKAN
+float linux;
+#endif`,
+  )
+  const library = path.join(root, 'Library/EditorUserBuildSettings.asset')
+  const targets = [
+    [19, 'WINDOWS', 'D3D11', 3],
+    [2, 'OSX', 'METAL', 5],
+    [24, 'LINUX', 'VULKAN', 7],
+  ]
+  for (const [target, platform, api, line] of targets) {
+    const { variant } = await changed(library, editorBuildSettings(target))
+    assert.equal(variant.platform, platform)
+    assert.equal(variant.api, api)
+    check(variant.common, ['UNITY_PLATFORM_' + platform, 'SHADER_API_' + api])
+    const { inactive } = await context()
+    for (const [, , , n] of targets)
+      assert.equal(
+        inactive.some(([a, b]) => a <= n && n <= b),
+        n !== line,
+      )
+  }
+  const explicit = `PlayerSettings:
+  m_BuildTargetGraphicsAPIs:
+  - m_BuildTarget: LinuxStandaloneSupport
+    m_APIs: ffffffff120000001100000015000000
+    m_Automatic: 0
+  - m_BuildTarget: MacStandaloneSupport
+    m_APIs: 0200000011000000
+    m_Automatic: 0
+`
+  const { variant } = await changed(asset, explicit)
+  assert.deepEqual(variant.apis.LINUX, ['GLCORE', 'VULKAN'])
+  assert.equal(variant.api, 'GLCORE')
+  assert.equal((await configure({ platform: 'OSX', api: '' })).variant.api, 'GLCORE')
+  assert.equal((await configure({ platform: 'OSX', api: 'METAL' })).variant.api, 'METAL')
+  assert.equal((await changed(library, editorBuildSettings(19))).variant.api, 'METAL')
+  assert.equal((await configure({ platform: 'OSX', api: '' })).variant.api, 'GLCORE')
+  for (const hex of ['02000000', 'broken', '']) {
+    assert.equal((await changed(asset, explicit.replace('0200000011000000', hex))).variant.api, 'METAL')
+  }
+  assert.equal((await configure({ platform: '', api: '' })).variant.api, 'D3D11')
 })
 test('project environment, platform exclusivity and read-only settings', async (t) => {
   const { root, asset, initial, configure, context, changed } = await setup(
