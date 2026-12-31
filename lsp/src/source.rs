@@ -200,8 +200,8 @@ pub fn path_key(p: &Path) -> PathBuf {
     p.to_owned()
 }
 
-#[cfg(windows)]
-fn disk_spelling(path: &Path) -> PathBuf {
+#[cfg(any(windows, target_os = "macos"))]
+pub fn disk_spelling(path: &Path) -> PathBuf {
     let Ok(real) = path.canonicalize() else {
         return path.to_owned();
     };

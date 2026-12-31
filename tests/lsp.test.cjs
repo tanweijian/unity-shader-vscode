@@ -58,9 +58,9 @@ test('UTF-16, stage merge, scoped references, keywords and API reset', async (t)
   assert.match(JSON.stringify(outline), /Frag/)
 })
 test(
-  'Windows definition uses disk casing even for a lowercase include',
+  'case-insensitive volume resolves include to the disk name and unsaved buffer',
   {
-    skip: process.platform !== 'win32',
+    skip: !fs.existsSync(path.join(root, 'packages/demo/light.hlsl')),
   },
   async (t) => {
     const src = contents(a).replace('Packages/demo/Light.hlsl', 'packages/demo/light.hlsl')
@@ -75,6 +75,23 @@ test(
     assert.deepEqual(target.range.start, point('\n' + contents(h), 'direction', 0))
   },
 )
+test('case-sensitive includes keep distinct files in a Unicode path', async (t) => {
+  const upper = path.join(root, 'Assets/目录 with spaces/Light.hlsl')
+  const lower = path.join(path.dirname(upper), 'light.hlsl')
+  fs.mkdirSync(path.dirname(upper))
+  fs.writeFileSync(upper, 'float Upper();')
+  if (fs.existsSync(lower)) return t.skip('case-insensitive volume')
+  fs.writeFileSync(lower, 'float Lower();')
+  const src = contents(a).replace(
+    '#include',
+    '#include "目录 with spaces/Light.hlsl"\n#include "目录 with spaces/light.hlsl"\n#include',
+  )
+  const { c } = await opened(t, a, src)
+  for (const file of [upper, lower]) {
+    const [def] = await c.ask(a, 'definition', point(src, '目录 with spaces/' + path.basename(file)))
+    assert.equal(def.uri, uri(file))
+  }
+})
 test('incremental unsaved include shared by two entries, close and release', async (t) => {
   const { c } = await opened(t)
   await c.open(b)

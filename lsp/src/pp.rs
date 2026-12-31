@@ -30,6 +30,12 @@ pub struct Input {
 
 impl Input {
     fn load(&self, p: &Path) -> Option<Arc<File>> {
+        // macOS volumes can differ in case sensitivity. Resolve existing includes
+        // to their disk spelling before matching unsaved buffers and dependencies.
+        #[cfg(target_os = "macos")]
+        let p = disk_spelling(p);
+        #[cfg(target_os = "macos")]
+        let p = p.as_path();
         let key = path_key(p);
         if let Some(f) = self.opened.get(&key) {
             return Some(f.clone());

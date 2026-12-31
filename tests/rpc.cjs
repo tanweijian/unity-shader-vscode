@@ -5,7 +5,10 @@ const rpc = require('vscode-jsonrpc/node'),
   path = require('node:path'),
   { pathToFileURL } = require('node:url')
 const uri = (p) => pathToFileURL(path.resolve(p)).href
-const norm = (u) => decodeURIComponent(u).toLowerCase()
+const norm = (u) => {
+  const decoded = decodeURIComponent(u)
+  return process.platform === 'win32' ? decoded.toLowerCase() : decoded
+}
 const pos = (text, index) => {
   const head = text.slice(0, index)
   return { line: head.split('\n').length - 1, character: head.length - 1 - head.lastIndexOf('\n') }
