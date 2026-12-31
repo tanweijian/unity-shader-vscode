@@ -3,7 +3,7 @@
   "displayName": "Unity Shader Language",
   "icon": "icons/logo.png",
   "description": "Local ShaderLab, HLSL, CG and Compute language services for Unity projects.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": "Amateurish Studio",
   "license": "MIT",
   "publisher": "amateurish",
