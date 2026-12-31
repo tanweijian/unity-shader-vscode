@@ -33,6 +33,23 @@ async function until(condition, desc) {
   }
   throw new Error('Timeout ' + desc)
 }
+function installedServerPid() {
+  const { execFileSync } = require('node:child_process')
+  const options = { encoding: 'utf8', windowsHide: true }
+  if (process.platform === 'win32') {
+    const query = `(Get-CimInstance Win32_Process -Filter "ParentProcessId=${process.pid} AND Name='shaderlab-lsp.exe'").ProcessId`
+    return Number(execFileSync('powershell.exe', ['-NoProfile', '-Command', query], options))
+  }
+  const children = execFileSync('ps', ['-axww', '-o', 'ppid=,pid=,comm='], options).trim().split('\n')
+  const server = children
+    .map((line) => line.trim().split(/\s+/))
+    .filter(
+      ([parent, , ...cmd]) =>
+        Number(parent) === process.pid && path.basename(cmd.join(' ')) === 'shaderlab-lsp',
+    )
+  assert.equal(server.length, 1)
+  return Number(server[0][1])
+}
 async function testScope(scope, extension, results) {
   const open = async (file) => {
     const doc = await v.workspace.openTextDocument(file)
@@ -176,19 +193,36 @@ exports.run = async () => {
         'missing menu for ' + command,
       )
     }
-    const { inspect } = extension.exports
-    assert.equal(inspect().pid, undefined)
+    const installed = process.env.SHADERLAB_INSTALLED === '1'
+    const inspect = extension.exports?.inspect
+    if (!installed) assert.equal(inspect().pid, undefined)
     const start = Date.now()
     const d = await v.workspace.openTextDocument(path.join(root, 'Assets', 'Example.shader'))
     const e = await v.window.showTextDocument(d, { preview: false })
     assert.equal(d.languageId, 'shaderlab')
     results.language = d.languageId
-    await until(() => inspect().states.some((s) => s.units === 2), 'ready')
-    results.displayMs = inspect().shown[0] - start
-    const pid = inspect().pid
     const point = d.positionAt(d.getText().indexOf('direction') + 3)
+    if (installed) {
+      assert.equal(inspect, undefined, 'installed extension must run in production mode')
+      const dir = path.join(path.dirname(process.env.SHADERLAB_TEST_RESULT), 'extensions')
+      assert.equal(fs.realpathSync(path.dirname(extension.extensionPath)), fs.realpathSync(dir))
+      assert.equal(extension.packageJSON.version, require('../package.json').version)
+      const { exe } = require('../scripts/platform.cjs').platform()
+      fs.accessSync(path.join(extension.extensionPath, 'bin', exe), fs.constants.X_OK)
+      results.installed = extension.extensionPath
+      await until(
+        async () => (await cmd('vscode.executeDefinitionProvider', d.uri, point))?.length,
+        'installed service',
+      )
+    } else {
+      await until(() => inspect().states.some((s) => s.units === 2), 'ready')
+      results.displayMs = inspect().shown[0] - start
+    }
+    const pid = installed ? installedServerPid() : inspect().pid
+    assert.ok(pid > 0)
     const defs = await cmd('vscode.executeDefinitionProvider', d.uri, point)
     assert.equal(defs.length, 1)
+    assert.equal(path.basename(defs[0].uri.fsPath), 'Light.hlsl')
     const source = fs.readFileSync(path.join(root, 'Packages/demo/Light.hlsl'), 'utf8')
     const declaration = source.split(/\r?\n/)[defs[0].range.start.line]
     assert.equal(declaration.slice(defs[0].range.start.character), 'direction;')
@@ -202,6 +236,26 @@ exports.run = async () => {
     const comp = await cmd('vscode.executeCompletionItemProvider', d.uri, point.translate(0, -3))
     assert.ok(comp.items.some((x) => x.label === 'intensity'))
     results.providers = ['definition', 'hover', 'references', 'completion']
+    if (installed) {
+      await require('./variant-editor.cjs').choose('unityshader.stage', 1)
+      await until(async () => {
+        const h = await cmd('vscode.executeHoverProvider', d.uri, point)
+        const text = h.flatMap((x) => x.contents.map((y) => y.value)).join(' ')
+        return text.includes('half3') && !text.includes('float3')
+      }, 'installed vertex variant')
+      await cmd('workbench.action.closeAllEditors')
+      await until(() => {
+        try {
+          process.kill(pid, 0)
+          return false
+        } catch (error) {
+          return error.code === 'ESRCH'
+        }
+      }, 'installed server exit')
+      results.lifecycle = 'vertex variant switched, last tab closed and server exited'
+      fs.writeFileSync(process.env.SHADERLAB_TEST_RESULT, JSON.stringify(results, null, 2))
+      return
+    }
     const begin = d.positionAt(d.getText().indexOf('direction'))
     await e.edit((b) => b.delete(new v.Range(begin, begin.translate(0, 9))))
     const incomplete = await cmd('vscode.executeCompletionItemProvider', d.uri, begin)

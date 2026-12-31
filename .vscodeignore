@@ -9,6 +9,7 @@
 !icons/*-light.svg
 !icons/logo.png
 !bin/shaderlab-lsp.exe
+!bin/shaderlab-lsp
 !out/extension.js
 !media/variants.css
 !media/variants.js

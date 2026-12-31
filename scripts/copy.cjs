@@ -1,4 +1,6 @@
 const fs = require('node:fs')
-const exe = 'shaderlab-lsp' + (process.platform === 'win32' ? '.exe' : '')
+const { exe } = require('./platform.cjs').platform()
 fs.mkdirSync('bin', { recursive: true })
+fs.rmSync('bin/' + (exe.endsWith('.exe') ? 'shaderlab-lsp' : 'shaderlab-lsp.exe'), { force: true })
 fs.copyFileSync('lsp/target/release/' + exe, 'bin/' + exe)
+if (process.platform !== 'win32') fs.chmodSync('bin/' + exe, 0o755)

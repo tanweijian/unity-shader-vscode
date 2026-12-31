@@ -225,15 +225,18 @@
     "build": "pnpm server && pnpm client",
     "test": "pnpm build && cargo test --manifest-path lsp/Cargo.toml --release --locked && node --test tests/*.test.cjs",
     "test:editor": "pnpm build && node scripts/editor.cjs && node scripts/editor.cjs --loose && node scripts/editor.cjs --assets && node scripts/editor.cjs --scope && node scripts/editor.cjs --scope --vstuc",
-    "package": "pnpm build && node scripts/package.cjs"
+    "package": "pnpm build && node scripts/package.cjs",
+    "test:vsix": "node scripts/editor.cjs --installed"
   },
   "devDependencies": {
     "@types/node": "^22",
     "@types/vscode": "1.96.0",
+    "@vscode/test-electron": "^4.0.0",
     "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.27.0",
+    "prettier": "^3.6.0",
     "typescript": "^5.9.3",
     "vscode-jsonrpc": "^8.2.1",
-    "esbuild": "^0.27.0",
-    "prettier": "^3.6.0"
+    "yauzl": "3.4.0"
   }
 }

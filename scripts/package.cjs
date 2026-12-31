@@ -3,6 +3,8 @@ const fs = require('node:fs'),
   { execFileSync } = require('node:child_process')
 const { createVSIX } = require('@vscode/vsce')
 const manifest = require('../package.json')
+const { platform } = require('./platform.cjs')
+const { verifyVSIX } = require('./verify-vsix.cjs')
 
 function writeNotices() {
   const metadata = JSON.parse(
@@ -49,12 +51,16 @@ function writeNotices() {
 }
 
 async function main() {
+  const { target, rust, packagePath } = platform()
+  const host = execFileSync('rustc', ['-vV'], { encoding: 'utf8' }).match(/^host: (\S+)/m)?.[1]
+  if (host !== rust) throw Error('Expected native Rust toolchain ' + rust + ', found ' + host)
+  if (process.platform === 'linux' && !process.report.getReport().header.glibcVersionRuntime)
+    throw Error('Linux VSIX requires glibc')
   writeNotices()
   fs.mkdirSync('dist', { recursive: true })
-  const target = 'win32-x64'
-  const { name, publisher, version } = manifest
-  const packagePath = path.join('dist', publisher + '.' + name + '-' + target + '-' + version + '.vsix')
   await createVSIX({ packagePath, target, dependencies: false })
+  await verifyVSIX(packagePath, target)
+  console.log('Verified ' + packagePath)
 }
 
 main().catch((error) => {

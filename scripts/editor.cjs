@@ -1,9 +1,8 @@
 const { spawn } = require('node:child_process'),
   path = require('node:path'),
   fs = require('node:fs')
-const code =
-  process.env.VSCODE_EXECUTABLE ||
-  path.join(process.env.LOCALAPPDATA, 'Programs', 'Microsoft VS Code', 'Code.exe')
+const { editor, install } = require('./vscode.cjs')
+const installed = process.argv.includes('--installed')
 fs.mkdirSync('.vscode-test', { recursive: true })
 const base = fs.mkdtempSync(path.resolve('.vscode-test/run-'))
 const vstuc = process.argv.includes('--vstuc')
@@ -62,34 +61,62 @@ else if (scope === 'scope') {
   )
 }
 if (samples.length) process.env.SHADERLAB_BENCH = JSON.stringify(samples)
-const child = spawn(
-  code,
-  [
-    '--new-window',
-    '--disable-extensions',
-    '--disable-workspace-trust',
-    '--disable-updates',
-    '--skip-welcome',
-    '--skip-release-notes',
-    '--disable-gpu',
+async function launch() {
+  const code = await editor()
+  const profile = [
     '--user-data-dir=' + path.join(base, 'profile'),
     '--extensions-dir=' + path.join(base, 'extensions'),
-    '--extensionDevelopmentPath=' + (process.env.SHADERLAB_PACKAGE || process.cwd()),
-    ...(vstuc ? ['--extensionDevelopmentPath=' + path.resolve('tests/unity-language')] : []),
-    '--extensionTestsPath=' + path.resolve('tests/editor.cjs'),
-    workspace,
-  ],
-  { stdio: 'inherit', env: { ...process.env, SHADERLAB_TEST_RESULT: path.join(base, 'test.json') } },
-)
-child.on('exit', (code) => {
-  fs.rmSync(project, { recursive: true, force: true, maxRetries: 3 })
-  const p = path.join(base, 'test.json')
-  const result = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : undefined
-  if (result) {
-    console.log(result)
-    fs.mkdirSync('results', { recursive: true })
-    const report = scope ? 'editor-' + scope : process.env.SHADERLAB_BENCH ? 'editor' : 'editor-smoke'
-    fs.copyFileSync(p, 'results/' + report + (vstuc ? '-vstuc' : '') + '.json')
-  }
-  process.exitCode = code || (!result || JSON.parse(result).error ? 1 : 0)
+  ]
+  if (installed) install(code, profile)
+  const developmentPath = installed
+    ? path.resolve('tests/driver')
+    : process.env.SHADERLAB_PACKAGE || process.cwd()
+  const child = spawn(
+    code,
+    [
+      '--new-window',
+      ...(installed ? [] : ['--disable-extensions']),
+      '--disable-workspace-trust',
+      '--disable-updates',
+      '--skip-welcome',
+      '--skip-release-notes',
+      '--disable-gpu',
+      ...profile,
+      '--extensionDevelopmentPath=' + developmentPath,
+      ...(vstuc ? ['--extensionDevelopmentPath=' + path.resolve('tests/unity-language')] : []),
+      '--extensionTestsPath=' + path.resolve('tests/editor.cjs'),
+      workspace,
+    ],
+    {
+      stdio: 'inherit',
+      env: {
+        ...process.env,
+        SHADERLAB_INSTALLED: installed ? '1' : '0',
+        SHADERLAB_TEST_RESULT: path.join(base, 'test.json'),
+      },
+    },
+  )
+  child.on('exit', (code) => {
+    fs.rmSync(project, { recursive: true, force: true, maxRetries: 3 })
+    const p = path.join(base, 'test.json')
+    const result = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : undefined
+    if (result) {
+      console.log(result)
+      fs.mkdirSync('results', { recursive: true })
+      const report = installed
+        ? 'installed'
+        : scope
+          ? 'editor-' + scope
+          : process.env.SHADERLAB_BENCH
+            ? 'editor'
+            : 'editor-smoke'
+      fs.copyFileSync(p, 'results/' + report + (vstuc ? '-vstuc' : '') + '.json')
+    }
+    process.exitCode = code || (!result || JSON.parse(result).error ? 1 : 0)
+  })
+}
+
+launch().catch((error) => {
+  console.error(error)
+  process.exitCode = 1
 })

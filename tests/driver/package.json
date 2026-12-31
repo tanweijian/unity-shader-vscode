@@ -1,0 +1,6 @@
+{
+  "name": "vsix-test-driver",
+  "publisher": "fixture",
+  "version": "1.0.0",
+  "engines": { "vscode": "^1.96.0" }
+}
