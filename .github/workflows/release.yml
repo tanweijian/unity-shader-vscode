@@ -1,6 +1,8 @@
 name: Release VSIX
 
 on:
+  pull_request:
+  workflow_dispatch:
   push:
     tags:
       - '[0-9]+.[0-9]+.[0-9]+'
@@ -11,16 +13,26 @@ permissions:
 
 jobs:
   build:
-    if: github.event.created
-    runs-on: windows-2025
-    timeout-minutes: 20
+    if: github.event_name != 'push' || github.event.created
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            target: win32-x64
+          - runner: macos-15
+            target: darwin-arm64
+          - runner: ubuntu-22.04
+            target: linux-x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Check tag against extension version
+        if: github.event_name == 'push'
         shell: pwsh
         run: |
           $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
@@ -36,34 +48,63 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12
-      - run: rustup default stable-x86_64-pc-windows-msvc
+      - name: Check native target and select Rust toolchain
+        shell: bash
+        run: |
+          node -e "require('node:assert/strict').equal(require('./scripts/platform.cjs').platform().target, '${{ matrix.target }}')"
+          rust_target=$(node -p "require('./scripts/platform.cjs').platform().rust")
+          rustup default "stable-$rust_target"
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
-      - run: pnpm package
-      - name: Generate release notes from commits
+      - name: Check glibc compatibility
+        if: runner.os == 'Linux'
         shell: bash
-        run: node scripts/release-notes.cjs "$GITHUB_REF_NAME" > dist/release-notes.md
+        run: |
+          required=$(readelf -V bin/shaderlab-lsp | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
+          echo "Highest glibc symbol version: $required"
+          dpkg --compare-versions "${required#GLIBC_}" le 2.35
+      - run: node scripts/package.cjs
+      - name: Test editor and installed VSIX
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a -s '-screen 0 1600x1000x24' pnpm test:editor
+            xvfb-run -a -s '-screen 0 1600x1000x24' pnpm test:vsix
+          else
+            pnpm test:editor
+            pnpm test:vsix
+          fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: vsix
-          path: |
-            dist/*.vsix
-            dist/release-notes.md
+          name: vsix-${{ matrix.target }}
+          path: dist/*-${{ matrix.target }}-*.vsix
           if-no-files-found: error
           retention-days: 1
 
   release:
+    if: github.event_name == 'push' && github.event.created
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: vsix
+          pattern: vsix-*
+          merge-multiple: true
           path: dist
+
+      - name: Check release assets and generate release notes
+        shell: bash
+        run: |
+          node scripts/platform.cjs
+          node scripts/release-notes.cjs "$GITHUB_REF_NAME" > dist/release-notes.md
 
       - name: Publish GitHub Release
         shell: bash
