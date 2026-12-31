@@ -50,26 +50,54 @@ module.exports = async (root, inspect, until) => {
   for (const id of [platform, api]) await choose(id, null)
   assert.deepEqual(labels(), ['Android', 'Direct3D 11', 'Variants'])
   assert.match(bars()[1].tooltip, /SHADER_API_D3D11/)
+  const library = path.join(root, 'Library/EditorUserBuildSettings.asset')
+  const original = fs.readFileSync(library)
+  const [host, defaultApi, macro] = {
+    win32: ['Windows', 'Direct3D 11', 'SHADER_API_D3D11'],
+    darwin: ['macOS', 'Metal', 'SHADER_API_METAL'],
+    linux: ['Linux', 'Vulkan', 'SHADER_API_VULKAN'],
+  }[process.platform]
+  fs.unlinkSync(library)
+  await ready(host, defaultApi, 'Variants')
+  assert.ok(bars()[1].tooltip.includes(macro))
+  fs.writeFileSync(library, original, { flag: 'wx' })
+  await ready('Android', 'Direct3D 11', 'Variants')
   const asset = path.join(root, 'ProjectSettings/ProjectSettings.asset')
   const settings =
     'PlayerSettings:\n  m_BuildTargetGraphicsAPIs:\n  - m_BuildTarget: AndroidPlayer\n    m_APIs: 150000000b000000\n    m_Automatic: 0\n  - m_BuildTarget: WindowsStandaloneSupport\n    m_APIs: 02000000\n    m_Automatic: 1\n  m_ActiveColorSpace: 0\n  shaderPrecisionModel: 1\n'
   fs.writeFileSync(asset, settings, { flag: 'wx' })
   await until(() => current()?.variant?.apis.ANDROID?.[0] === 'VULKAN', 'project settings watcher')
   await ready('Android', 'Vulkan', 'Variants')
-  await choose(api, 5)
+  await choose(api, 6)
   await ready('Android', 'OpenGL ES 3', 'Variants')
-  await choose(platform, 1)
+  await choose(api, 0)
   await ready('Android', 'Vulkan', 'Variants')
   assert.match(bars()[0].tooltip, /UNITY_PLATFORM_ANDROID/)
   assert.match(bars()[1].tooltip, /SHADER_API_VULKAN/)
   await choose(platform, 2)
   await ready('Windows', 'Direct3D 11', 'Variants')
   assert.match(bars()[0].tooltip, /SHADER_API_DESKTOP/)
-  await choose(api, 0)
-  await ready('Windows', 'Vulkan', 'Variants')
   await choose(api, 1)
-  await ready('Windows', 'Direct3D 11', 'Variants')
+  await ready('Windows', 'Vulkan', 'Variants')
   await choose(platform, 1)
+  await ready('Android', 'Vulkan', 'Variants')
+  const glesFirst = settings.replace('150000000b000000', '0b00000015000000')
+  fs.writeFileSync(asset, glesFirst)
+  await until(() => current()?.variant?.apis.ANDROID?.[0] === 'GLES3', 'API order changed')
+  await ready('Android', 'Vulkan', 'Variants')
+  await choose(api, 0)
+  await ready('Android', 'OpenGL ES 3', 'Variants')
+  fs.writeFileSync(asset, settings)
+  await ready('Android', 'Vulkan', 'Variants')
+  await choose(platform, 2)
+  await ready('Windows', 'Direct3D 11', 'Variants')
+  await choose(platform, 3)
+  await ready('macOS', 'Metal', 'Variants')
+  assert.match(bars()[1].tooltip, /SHADER_API_METAL/)
+  await choose(platform, 4)
+  await ready('Linux', 'Vulkan', 'Variants')
+  assert.match(bars()[1].tooltip, /SHADER_API_VULKAN/)
+  await choose(platform, 0)
   await ready('Android', 'Vulkan', 'Variants')
   await choose('unityshader.builtins', null)
   const columns = v.window.tabGroups.all.length
@@ -218,15 +246,16 @@ ENDHLSL }}}`,
   }
   const header = await jump(e)
   const point = header.positionAt(header.getText().indexOf('direction') + 1)
+  const headerKey = process.platform === 'win32' ? header.fileName.toLowerCase() : header.fileName
   const checkHeader = async (first) => {
     const entry = first ? 'Example.shader' : 'Second.shader'
     await until(
-      () => inspect().contexts.some(([k, ctx]) => k.endsWith('light.hlsl') && ctx.entry.endsWith(entry)),
+      () => inspect().contexts.some(([k, ctx]) => k === headerKey && ctx.entry.endsWith(entry)),
       'context ' + entry,
     )
     assert.equal(bars()[2].tooltip.includes('EXTRA'), first)
     assert.equal(bars()[0].text, 'Android')
-    const ctx = inspect().contexts.find(([k]) => k.endsWith('light.hlsl'))[1]
+    const ctx = inspect().contexts.find(([k]) => k === headerKey)[1]
     assert.deepEqual(ctx.inactive, first ? [] : [[5, 5]])
     assert.equal(bars()[2].text, first ? 'Variants (Vertex)' : 'Variants')
     const text = await hover(header, point)
@@ -245,12 +274,21 @@ ENDHLSL }}}`,
   await ready('Android', 'Vulkan', 'Variants', '$(warning)')
   assert.equal(bars()[3].command, 'unityshader.status')
   assert.match(bars()[3].tooltip, /missing.hlsl/)
+  const missing = path.join(root, 'Assets/missing.hlsl')
+  fs.writeFileSync(missing, 'float helper;', { flag: 'wx' })
+  await ready('Android', 'Vulkan', 'Variants')
+  fs.writeFileSync(missing, '#include "nested.hlsl"\n')
+  await until(() => bars()[3]?.tooltip.includes('nested.hlsl'), 'edited dependency')
+  fs.unlinkSync(missing)
+  await until(() => bars()[3]?.tooltip.includes('missing.hlsl'), 'deleted dependency')
   await open('ProjectSettings/ProjectVersion.txt')
   await ready()
   assert.equal(fs.readFileSync(asset, 'utf8'), settings)
   await cmd('workbench.action.closeAllEditors')
   await until(() => !inspect().pid, 'variant tests final close')
   return [
+    'host defaults and build settings deletion/restoration',
+    'header creation, modification and deletion',
     'status items and cancel',
     'API defaults and manual override',
     'built-ins',
@@ -261,3 +299,4 @@ ENDHLSL }}}`,
     'unrelated file',
   ]
 }
+module.exports.choose = choose

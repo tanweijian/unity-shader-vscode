@@ -94,7 +94,7 @@ export class VariantBars {
     const isPlatform = (d: string) =>
       d.startsWith('UNITY_PLATFORM_') || /^SHADER_API_(MOBILE|DESKTOP)$/.test(d)
     platform.tooltip = [platform.text, ...defs.filter(isPlatform)].join('\n')
-    api.text = apis[selectedApi] ?? apis.D3D11
+    api.text = apis[selectedApi] ?? 'Graphics API'
     api.tooltip = [api.text, ...defs.filter((d) => d.startsWith('SHADER_API_') && !isPlatform(d))].join(
       '\n',
     )
@@ -140,7 +140,6 @@ export async function editVariant(
   s: Status | undefined,
 ): Promise<Variant | undefined> {
   const info = s?.variant
-  const currentApi = info?.api ?? config.api
   if (id === 'platform') {
     const platformItems: Record<string, string> = {
       AUTO: '跟随 Unity 当前平台',
@@ -150,13 +149,15 @@ export async function editVariant(
     if (!platform) return
     if (platform === 'AUTO') return { ...config, platform: '', api: '' }
     const allowed = platforms[platform].slice(1)
-    // Keep project defaults automatic so a settings change can update the API.
-    const hasDefault = info?.apis[platform]?.some((a) => allowed.includes(a))
-    const api = !hasDefault && allowed.includes(config.api) ? config.api : ''
+    const api = allowed.includes(config.api) ? config.api : ''
     return { ...config, platform, api }
   } else if (id === 'api') {
-    const api = await pick('Graphics API', apis, currentApi)
-    if (api) return { ...config, api }
+    const api = await pick(
+      'Graphics API',
+      { AUTO: '自动（跟随工程配置）', ...apis },
+      config.api || 'AUTO',
+    )
+    if (api) return { ...config, api: api === 'AUTO' ? '' : api }
   } else if (id === 'stage') {
     const stages = ['', ...(info?.stages ?? [])]
     const stage = await pick(
