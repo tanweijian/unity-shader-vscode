@@ -33,6 +33,23 @@ async function until(condition, desc) {
   }
   throw new Error('Timeout ' + desc)
 }
+async function changeWorkspaceFolder({ index, uri }, change) {
+  // VS Code may expose the new folders before it accepts another update.
+  let confirmed = false
+  const listener = v.workspace.onDidChangeWorkspaceFolders((event) => {
+    if (event[change].some((folder) => folder.uri.toString() === uri.toString())) confirmed = true
+  })
+  try {
+    const started =
+      change === 'removed'
+        ? v.workspace.updateWorkspaceFolders(index, 1)
+        : v.workspace.updateWorkspaceFolders(index, 0, { uri })
+    assert.ok(started, `Workspace update rejected: ${change} ${uri.fsPath}`)
+    await until(() => confirmed, `waiting for workspace folder ${change}: ${uri.fsPath}`)
+  } finally {
+    listener.dispose()
+  }
+}
 function installedServerPid() {
   const { execFileSync } = require('node:child_process')
   const options = { encoding: 'utf8', windowsHide: true }
@@ -159,10 +176,11 @@ async function testScope(scope, extension, results) {
   fs.writeFileSync(marker, saved)
   await until(() => inspect()?.states.some((s) => s.units === 2), 'marker restored')
   assert.deepEqual(languages(), modes)
-  assert.equal(v.workspace.updateWorkspaceFolders(2, 1), true)
+  const unityFolder = v.workspace.workspaceFolders[2]
+  await changeWorkspaceFolder(unityFolder, 'removed')
   await until(() => !inspect(), 'Unity root removed')
   assert.equal((await definition(doc))?.length ?? 0, 0)
-  assert.equal(v.workspace.updateWorkspaceFolders(2, 0, { uri: v.Uri.file(unity) }), true)
+  await changeWorkspaceFolder(unityFolder, 'added')
   await until(() => inspect()?.states.some((s) => s.units === 2), 'Unity root added')
   await v.commands.executeCommand('workbench.action.closeAllEditors')
   await until(() => !inspect()?.pid, 'scope test final close')
